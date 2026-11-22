@@ -70,6 +70,7 @@ CHURN_IDS, CHURN_WINDOW, CHURN_RATIO, CHURN_RATE_60S = 30, 600.0, 0.5, 20   # �
 # --- 意味のない文字列(記号まじりのランダム文字列)の連投 ---
 GIB_MIN_RUN = 60                           # 空白なしのASCII列がこの長さ以上のときだけ判定(コード片・短い顔文字を巻き込まない)
 GIB_SYMBOL_RATIO, GIB_SWITCH_RATIO, GIB_MIN_DISTINCT = 0.20, 0.60, 25   # 記号の割合 / 文字種の切り替わり率 / 異なる文字の数
+RAND_MIN_LEN, RAND_DISTINCT_RATIO, RAND_MAX_KANA = 120, 0.80, 0.05   # 「ほぼ全部が違う文字」(ハングル・漢字のランダム列)。仮名が5%以上ある文章は対象外
 GIB_STRIKE_WEIGHT = 3                      # 1回で違反3回分(すぐ「確認」の対象になる)
 GIB_ATTACK_COUNT, GIB_ATTACK_WINDOW = 5, 60.0   # サイト全体で1分に5回見つかったら、攻撃モードに入る(新規端末にTurnstile)
 # --- 違反の積み上げ ---
@@ -252,7 +253,7 @@ def _cls(c: str) -> int:
     return 4
 
 
-def _is_gibberish(text: str) -> bool:
+def _is_ascii_noise(text: str) -> bool:
     """「fpWAI!]|[B#,W8a1R0S1o+5^Ww@R2...」のような、記号まじりのランダム文字列か。
     普通の文章(日本語・英語・URL・コード片・ハッシュ値・顔文字・ASCIIアート)には当たらないように、4つの条件が全部そろったときだけ True。
       ・空白なしのASCII列が GIB_MIN_RUN 文字以上
@@ -272,6 +273,26 @@ def _is_gibberish(text: str) -> bool:
         if symbols >= GIB_SYMBOL_RATIO and switches >= GIB_SWITCH_RATIO and len(set(run)) >= GIB_MIN_DISTINCT:
             return True
     return False
+
+
+def _is_random_script(text: str) -> bool:
+    """ハングル・漢字などを、ほぼ全部ちがう文字でランダムに並べた文字列か(例: 뜯덕뭐탭큉…)。
+    普通の文章は同じ文字(の・に・하・는 など)が何度も出るので、「文字の種類 ÷ 文字数」は低い。
+    ランダム列はほぼ1に近い。さらに、日本語の文章には仮名が必ず混ざるので、仮名が多いものは対象外。"""
+    t = _URL_RE.sub('', html.unescape(text or ''))
+    t = re.sub(r'>>\d+', '', t)
+    t = ''.join(t.split())[:300]
+    if len(t) < RAND_MIN_LEN:
+        return False
+    kana = sum(1 for c in t if '\u3040' <= c <= '\u30ff')
+    if kana / len(t) >= RAND_MAX_KANA:
+        return False
+    return len(set(t)) / len(t) >= RAND_DISTINCT_RATIO
+
+
+def _is_gibberish(text: str) -> bool:
+    """意味のないランダム文字列(ボットの連投)か。記号まじりのASCII列、またはハングル/漢字のランダム列。"""
+    return _is_ascii_noise(text) or _is_random_script(text)
 
 
 def attack_mode(now=None) -> bool:
@@ -414,6 +435,8 @@ async def check_post(ip, token, dev, content, thread_id=0, *, is_member=False,
     n = _norm(content)
     g = _grams(n)
     h = hashlib.sha1(n.encode()).hexdigest()[:16] if len(n) >= MIN_NORM_LEN else None
+    # 一斉コピペ用の指紋: 長い文面は先頭40文字で比べる(末尾だけランダムに変える手口でもすり抜けない)
+    ch = hashlib.sha1(n[:40].encode()).hexdigest()[:16] if len(n) >= 40 else h
     reasons = []
     if h:
         for k in keys:
@@ -426,11 +449,11 @@ async def check_post(ip, token, dev, content, thread_id=0, *, is_member=False,
                 _strike(keys, now)
                 return Decision('wait', DUP_WAIT, 'duplicate', f'同じ内容の連続投稿はできません。{DUP_WAIT}秒お待ちください。')
         if len(n) >= CAMPAIGN_MIN_LEN:
-            cdq = _campaign.setdefault(h, deque())
+            cdq = _campaign.setdefault(ch, deque())
             _slide_t(cdq, now, CAMPAIGN_WINDOW)
             if len({kk for _t, kk in cdq} | {primary}) >= CAMPAIGN_IDS:
-                _campaign_block[h] = now + CAMPAIGN_BLOCK
-            if _campaign_block.get(h, 0) > now:
+                _campaign_block[ch] = now + CAMPAIGN_BLOCK
+            if _campaign_block.get(ch, 0) > now:
                 reasons.append('campaign')
 
     # --- 確認が必要か ---
@@ -456,7 +479,7 @@ async def check_post(ip, token, dev, content, thread_id=0, *, is_member=False,
         if len(ids) >= CHURN_IDS and len(ids) / (len(idq) + 1) >= CHURN_RATIO and fast >= CHURN_RATE_60S:
             reasons.append('churn')
 
-    camp_wait = int(_campaign_block.get(h, 0) - now) + 1 if (h and 'campaign' in reasons) else 0
+    camp_wait = int(_campaign_block.get(ch, 0) - now) + 1 if (h and 'campaign' in reasons) else 0
     blocked = await _gate(keys, ipk, ip, now, reasons, turnstile_token, camp_wait)
     if blocked:
         if blocked.action == 'challenge' and _strike_count(keys, now) >= STRIKES_FOR_MUTE:
@@ -476,7 +499,7 @@ async def check_post(ip, token, dev, content, thread_id=0, *, is_member=False,
             s[1] += 1
     _site_posts.append(now)
     if h and len(n) >= CAMPAIGN_MIN_LEN:
-        _campaign.setdefault(h, deque()).append((now, primary))
+        _campaign.setdefault(ch, deque()).append((now, primary))
     if not trusted and not verified:
         _ip_ids.setdefault(ipk, deque()).append((now, primary))
     return _OK
