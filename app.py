@@ -238,8 +238,27 @@ async def _ensure_ban_schema():
         # サイレントBAN(本人には通知せず、書き込みは保存・配信しない)
         await conn.execute(
             "CREATE TABLE IF NOT EXISTS shadow_bans ("
-            "shadow_key TEXT PRIMARY KEY, reason TEXT, banned_at TEXT)"
+            "shadow_key TEXT PRIMARY KEY, reason TEXT, banned_at TEXT, expires_at TEXT)"
         )
+        cur = await conn.execute("PRAGMA table_info(shadow_bans)")
+        scols = [r[1] for r in await cur.fetchall()]
+        await cur.close()
+        if scols and 'expires_at' not in scols:
+            await conn.execute("ALTER TABLE shadow_bans ADD COLUMN expires_at TEXT")
+        # 登録時の端末情報(同じ端末からの量産登録を数える・あとから追うため)と、試用期間の判定に使う索引
+        for ddl in (
+            "ALTER TABLE users ADD COLUMN reg_ip TEXT",
+            "ALTER TABLE users ADD COLUMN reg_token TEXT",
+            "ALTER TABLE users ADD COLUMN reg_dev TEXT",
+            "CREATE INDEX IF NOT EXISTS idx_users_reg_token ON users(reg_token)",
+            "CREATE INDEX IF NOT EXISTS idx_users_reg_dev ON users(reg_dev)",
+            "CREATE INDEX IF NOT EXISTS idx_users_reg_ip ON users(reg_ip)",
+            "CREATE INDEX IF NOT EXISTS idx_replies_poster ON replies(poster_public_id)",
+        ):
+            try:
+                await conn.execute(ddl)
+            except Exception:
+                pass   # ALTERは「追加済み」のとき失敗するので無視してよい
         cur = await conn.execute("PRAGMA table_info(replies)")
         cols = [r[1] for r in await cur.fetchall()]
         await cur.close()
@@ -1644,12 +1663,15 @@ def _shadow_keys(token, dev_token, public_id):
     return ks
 
 
-async def _shadow_add(keys, reason):
-    now_iso = datetime.utcnow().isoformat()
+async def _shadow_add(keys, reason, days=None, expires_at=None):
+    """days を指定すると、その日数でBANが自動的に切れる(自動サイレントBANの誤爆対策)。指定なしは無期限。"""
+    now = datetime.utcnow()
+    if expires_at is None and days:
+        expires_at = (now + timedelta(days=days)).isoformat()
     for k in keys:
         await execute_query(
-            "INSERT OR IGNORE INTO shadow_bans (shadow_key, reason, banned_at) VALUES (?, ?, ?)",
-            [k, reason, now_iso])
+            "INSERT OR REPLACE INTO shadow_bans (shadow_key, reason, banned_at, expires_at) VALUES (?, ?, ?, ?)",
+            [k, reason, now.isoformat(), expires_at])
     _SHADOW_CACHE.clear()
 
 
@@ -1663,14 +1685,20 @@ async def is_shadow_banned(token, dev_token, public_id) -> bool:
         return c[0]
     try:
         ph = ",".join("?" * len(ks))
-        rows = await execute_query(f"SELECT shadow_key FROM shadow_bans WHERE shadow_key IN ({ph})", ks)
+        rows = await execute_query(
+            f"SELECT shadow_key, expires_at FROM shadow_bans WHERE shadow_key IN ({ph}) "
+            "AND (expires_at IS NULL OR expires_at > ?)", ks + [datetime.utcnow().isoformat()])
     except Exception as e:
         print(f"サイレントBAN判定エラー: {e}")
         return False
     hit = bool(rows)
-    if hit and len(rows) < len(ks):
-        # 片方のcookieを作り直されても追えるよう、持っている識別子を全部紐づける
-        asyncio.create_task(_shadow_add(ks, 'linked'))
+    if hit:
+        # 片方のcookieを作り直されても追えるよう、まだ入っていない識別子を同じ期限で紐づける
+        have = {r['shadow_key'] for r in rows}
+        missing = [k for k in ks if k not in have]
+        if missing:
+            exp = None if any(r.get('expires_at') is None for r in rows) else max(r['expires_at'] for r in rows)
+            asyncio.create_task(_shadow_add(missing, 'linked', expires_at=exp))
     if len(_SHADOW_CACHE) > 5000:
         _SHADOW_CACHE.clear()
     _SHADOW_CACHE[ck] = (hit, now)
@@ -1728,6 +1756,99 @@ async def _shadow_post_response(request, thread_id, author_input, content, user_
     except Exception:
         pass
     return {"success": True, "reply": fake}
+
+
+# ---------------------------------------------------------------------
+# 試用期間: 登録したばかりの会員は、まだ「常連」として扱わない(flood_guard の新規端末と同じ枠で絞る)。
+#   昇格条件: 登録から PROBATION_MIN_AGE 秒たち、かつ「保存された書き込み」が PROBATION_MIN_POSTS 件以上。
+#   ただし登録から PROBATION_FREE_DAYS 日たてば、書き込みが少なくても昇格(読むだけの人・既存の古い会員を巻き込まない)。
+# ---------------------------------------------------------------------
+PROBATION_MIN_AGE = 30 * 60
+PROBATION_MIN_POSTS = 3
+PROBATION_FREE_DAYS = 3
+
+# 自動サイレントBAN: flood_guard が「ほぼ確実にボット」と判定したとき、その端末・会員を一定日数サイレントBANにする。
+# 期限つきなので、誤爆しても自然に解ける。
+_AUTO_SHADOW_ALL = {'gibberish': 7, 'honeypot': 7}   # 理由 -> 日数。会員・ゲスト・常連を問わず適用
+_AUTO_SHADOW_NEW_MEMBER = {'muted': 3}                # 試用期間中の会員だけ(違反を重ねてミュートに達した)
+
+# 登録の量産対策。主役は「端末(cookie)ごと」の上限で、IPごとの上限は共有IP(企業・学校のプロキシ、携帯回線のCGNAT、VPN)で
+# 無関係な人が大勢いる前提で、ボットの一斉登録だけに当たるよう大きく取っている。
+REG_PER_DEVICE_DAY = 3
+REG_PER_IP_HOUR = 15
+REG_PER_IP_DAY = 40
+
+
+def _parse_utc(s):
+    dt = datetime.fromisoformat(str(s).replace('Z', '+00:00').replace(' ', 'T'))
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+async def member_is_seasoned(request: Request, public_id) -> bool:
+    """試用期間を過ぎた会員か。一度通ればセッションに覚えるので、DBを引くのは昇格前の会員の書き込み時だけ。"""
+    if not public_id:
+        return False
+    if request.session.get('member_seasoned') == public_id:
+        return True
+    ok = False
+    try:
+        rows = await execute_query("SELECT created_at FROM users WHERE public_id = ?", [public_id])
+        if not rows or not rows[0].get('created_at'):
+            ok = True     # 登録日が分からない古い会員は常連扱い
+        else:
+            age = (datetime.now(timezone.utc) - _parse_utc(rows[0]['created_at'])).total_seconds()
+            if age < PROBATION_MIN_AGE:
+                return False
+            if age >= PROBATION_FREE_DAYS * 86400:
+                ok = True
+            else:
+                cnt = await execute_query(
+                    "SELECT COUNT(*) AS cnt FROM (SELECT 1 FROM replies WHERE poster_public_id = ? LIMIT ?)",
+                    [public_id, PROBATION_MIN_POSTS])
+                ok = bool(cnt) and cnt[0]['cnt'] >= PROBATION_MIN_POSTS
+    except Exception as e:
+        print(f"試用期間の判定エラー: {e}")
+        return True       # 障害時に会員全員の書き込みを絞らないよう、通す側に倒す
+    if ok:
+        request.session['member_seasoned'] = public_id
+    return ok
+
+
+async def _maybe_auto_shadow(request: Request, flood, poster_public_id, seasoned) -> bool:
+    days = _AUTO_SHADOW_ALL.get(flood.reason)
+    if days is None and poster_public_id and not seasoned:
+        days = _AUTO_SHADOW_NEW_MEMBER.get(flood.reason)
+    if days is None:
+        return False
+    ks = _shadow_keys(request.cookies.get('user_bbs_token'), request.cookies.get(BAN_DEV_COOKIE), poster_public_id)
+    if not ks:
+        return False
+    await _shadow_add(ks, f'auto:{flood.reason}', days=days)
+    print(f"[自動サイレントBAN] reason={flood.reason} days={days} keys={len(ks)}")
+    return True
+
+
+async def _register_rate_exceeded(request: Request, ip) -> bool:
+    """同じ端末・IPから24時間に作られたアカウント数が上限を超えているか(DBで数えるので複数workerでも正しい)。"""
+    tok, dev = request.cookies.get('user_bbs_token'), request.cookies.get(BAN_DEV_COOKIE)
+    devices = [t for t in (tok, dev) if _valid_token(t)]
+    try:
+        if devices:
+            ph = ",".join("?" * len(devices))
+            rows = await execute_query(
+                f"SELECT COUNT(*) AS cnt FROM users WHERE (reg_token IN ({ph}) OR reg_dev IN ({ph})) "
+                "AND created_at > datetime('now', '-1 day')", devices + devices)
+            if rows and rows[0]['cnt'] >= REG_PER_DEVICE_DAY:
+                return True
+        if ip:
+            rows = await execute_query(
+                "SELECT SUM(created_at > datetime('now', '-1 hour')) AS h, COUNT(*) AS d FROM users "
+                "WHERE reg_ip = ? AND created_at > datetime('now', '-1 day')", [ban_ip_key(ip)])
+            if rows and ((rows[0]['h'] or 0) >= REG_PER_IP_HOUR or (rows[0]['d'] or 0) >= REG_PER_IP_DAY):
+                return True
+    except Exception as e:
+        print(f"登録数の確認エラー: {e}")
+    return False
 
 
 def _set_id_cookies(response, request: Request, cookies: dict):
@@ -2207,7 +2328,18 @@ async def staff_logout(request: Request):
 async def register_form(request: Request):
     if is_member_logged_in(request):
         return RedirectResponse(url='/')
-    return templates.TemplateResponse(request, 'register.html', {'error': None})
+    resp = templates.TemplateResponse(request, 'register.html', _register_ctx(None))
+    resp.headers['Cache-Control'] = 'no-store'    # フォームトークンが入るので、CDNやブラウザに使い回させない
+    return resp
+
+
+def _register_ctx(error):
+    return {
+        'error': error,
+        'form_token': flood_guard.issue_form_token(),
+        # Turnstileは、サイトキーと秘密鍵が両方設定されているときだけ表示・検証する
+        'turnstile_sitekey': flood_guard.TURNSTILE_SITEKEY if (flood_guard.TURNSTILE_SECRET and flood_guard.TURNSTILE_SITEKEY) else '',
+    }
 
 
 @app.post('/register')
@@ -2218,8 +2350,8 @@ async def register_submit(request: Request):
     password_confirm = form.get('password_confirm') or ''
     email = (form.get('email') or '').strip()
 
-    def render_error(msg):
-        return templates.TemplateResponse(request, 'register.html', {'error': msg}, status_code=400)
+    def render_error(msg, status=400):
+        return templates.TemplateResponse(request, 'register.html', _register_ctx(msg), status_code=status)
 
     # BANされた端末・回線からの再登録(BAN逃れ)を防ぐ
     if await is_banned_request(request, get_client_ip(request)):
@@ -2234,6 +2366,15 @@ async def register_submit(request: Request):
     if email and not EMAIL_RE.match(email):
         return render_error('メールアドレスの形式が正しくありません。')
 
+    # ボット対策: ハニーポット・フォームトークン・入力速度・Turnstile → 端末/IPごとの登録数の上限
+    client_ip = get_client_ip(request)
+    reg = await flood_guard.check_register(
+        client_ip, form.get('ft'), form.get('website'), form.get('cf-turnstile-response'))
+    if reg.action != 'ok':
+        return render_error(reg.message or '登録できませんでした。')
+    if await _register_rate_exceeded(request, client_ip):
+        return render_error('登録が混み合っています。しばらくしてからお試しください。', 429)
+
     try:
         existing = await execute_query("SELECT id FROM users WHERE username = ?", [username])
         if existing:
@@ -2246,8 +2387,11 @@ async def register_submit(request: Request):
         password_hash = await pw_hash(password)
         public_id = await _generate_public_id()
         await execute_query(
-            "INSERT INTO users (username, password_hash, email, email_verified, public_id, role) VALUES (?, ?, ?, 0, ?, 'user')",
-            [username, password_hash, email or None, public_id]
+            "INSERT INTO users (username, password_hash, email, email_verified, public_id, role, reg_ip, reg_token, reg_dev) "
+            "VALUES (?, ?, ?, 0, ?, 'user', ?, ?, ?)",
+            [username, password_hash, email or None, public_id,
+             ban_ip_key(client_ip) if client_ip else None,
+             request.cookies.get('user_bbs_token'), request.cookies.get(BAN_DEV_COOKIE)]
         )
         new_user_res = await execute_query("SELECT * FROM users WHERE username = ?", [username])
         if not new_user_res:
@@ -3980,12 +4124,17 @@ async def thread_view(request: Request, thread_id: int):
         if not staff_role:
             # 連投・同文コピペ・機械的な間隔・攻撃時の新規端末を、IPではなく「端末(cookie)」単位で判定する。
             # (従来の「IPごとに3秒」は、Webプロキシ・学校・モバイル回線の共有IPで無関係な人同士が止め合っていた)
+            # 登録したての会員(試用期間中)は「常連」ではなく新規端末と同じ枠で絞る。昇格条件は member_is_seasoned を参照。
+            seasoned = await member_is_seasoned(request, poster_public_id)
             flood = await flood_guard.check_post(
                 client_ip, request.cookies.get('user_bbs_token'), request.cookies.get(BAN_DEV_COOKIE),
-                content, thread_id, is_member=bool(poster_public_id),
+                content, thread_id, is_member=seasoned,
                 form_token=form.get('ft'), honeypot=form.get('hp_x9'),
                 turnstile_token=form.get('cf-turnstile-response'))
             if flood.action != 'ok':
+                # ほぼ確実にボットの違反は、エラーを返さずサイレントBANに切り替える(この投稿にも偽の成功を返す)
+                if await _maybe_auto_shadow(request, flood, poster_public_id, seasoned):
+                    return await _shadow_post_response(request, thread_id, author_input, content, user_id, poster_public_id)
                 _body, _status = flood_guard.decision_response(flood)
                 return json_resp(_body, _status)
 
