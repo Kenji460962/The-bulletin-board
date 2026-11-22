@@ -70,7 +70,8 @@ CHURN_IDS, CHURN_WINDOW, CHURN_RATIO, CHURN_RATE_60S = 30, 600.0, 0.5, 20   # �
 # --- 意味のない文字列(記号まじりのランダム文字列)の連投 ---
 GIB_MIN_RUN = 60                           # 空白なしのASCII列がこの長さ以上のときだけ判定(コード片・短い顔文字を巻き込まない)
 GIB_SYMBOL_RATIO, GIB_SWITCH_RATIO, GIB_MIN_DISTINCT = 0.20, 0.60, 25   # 記号の割合 / 文字種の切り替わり率 / 異なる文字の数
-RAND_MIN_LEN, RAND_DISTINCT_RATIO, RAND_MAX_KANA = 120, 0.80, 0.05   # 「ほぼ全部が違う文字」(ハングル・漢字のランダム列)。仮名が5%以上ある文章は対象外
+RAND_MIN_LEN, RAND_DISTINCT_RATIO, RAND_MAX_KANA = 120, 0.70, 0.50   # 「ほぼ全部が違う文字」(ハングル・漢字・仮名まじりのランダム列)。普通の日本語は120文字で0.6未満。仮名が半分以上の文章は対象外
+LOOP_MIN_LEN, LOOP_UNIT_MIN, LOOP_UNIT_MAX, LOOP_COVER, LOOP_MIN_DISTINCT = 80, 4, 80, 0.60, 4   # 同じ塊を5回以上くり返す列(ひらがなの塊を何十回も貼る手口)。文面の6割以上がくり返しで、塊に4種類以上の文字があるとき対象
 GIB_SHORT_RUN, GIB_SHORT_SYMBOL_RATIO, GIB_SHORT_SWITCH_RATIO, GIB_SHORT_MIN_DISTINCT = 30, 0.25, 0.70, 20
                                            # 第2段階: 30〜59文字の短めのランダム列。短い分、判定は厳しめ(記号25%以上・切り替わり70%以上)
 NEW_DEVICE_LIMITS = ((60.0, 8), (600.0, 30))   # 「常連でも確認済みでもない端末」の投稿枠(1分8回・10分30回)。cookieなしの匿名枠と同じ。内容に関係なく連投を絞る
@@ -297,9 +298,24 @@ def _is_random_script(text: str) -> bool:
     return len(set(t)) / len(t) >= RAND_DISTINCT_RATIO
 
 
+_LOOP_RE = re.compile(r'(.{%d,%d}?)\1{4,}' % (LOOP_UNIT_MIN, LOOP_UNIT_MAX))
+
+
+def _is_looping(text: str) -> bool:
+    """同じ塊(4〜80文字)を5回以上つなげた列が、文面の大半を占めているか。
+    例: 「べぱずどむぴぎゆ…」を何十回も貼る。「wwww」「草草草」のような1〜3種類の文字の連打は対象外。"""
+    t = _URL_RE.sub('', html.unescape(text or ''))
+    t = re.sub(r'>>\d+', '', t)
+    t = ''.join(t.split())[:300]
+    if len(t) < LOOP_MIN_LEN:
+        return False
+    covered = sum(len(m.group(0)) for m in _LOOP_RE.finditer(t) if len(set(m.group(1))) >= LOOP_MIN_DISTINCT)
+    return covered / len(t) >= LOOP_COVER
+
+
 def _is_gibberish(text: str) -> bool:
-    """意味のないランダム文字列(ボットの連投)か。記号まじりのASCII列、またはハングル/漢字のランダム列。"""
-    return _is_ascii_noise(text) or _is_random_script(text)
+    """意味のないランダム文字列(ボットの連投)か。記号まじりのASCII列、ハングル/漢字/仮名のランダム列、同じ塊のくり返し。"""
+    return _is_ascii_noise(text) or _is_random_script(text) or _is_looping(text)
 
 
 def attack_mode(now=None) -> bool:
