@@ -71,6 +71,9 @@ CHURN_IDS, CHURN_WINDOW, CHURN_RATIO, CHURN_RATE_60S = 30, 600.0, 0.5, 20   # �
 GIB_MIN_RUN = 60                           # 空白なしのASCII列がこの長さ以上のときだけ判定(コード片・短い顔文字を巻き込まない)
 GIB_SYMBOL_RATIO, GIB_SWITCH_RATIO, GIB_MIN_DISTINCT = 0.20, 0.60, 25   # 記号の割合 / 文字種の切り替わり率 / 異なる文字の数
 RAND_MIN_LEN, RAND_DISTINCT_RATIO, RAND_MAX_KANA = 120, 0.80, 0.05   # 「ほぼ全部が違う文字」(ハングル・漢字のランダム列)。仮名が5%以上ある文章は対象外
+GIB_SHORT_RUN, GIB_SHORT_SYMBOL_RATIO, GIB_SHORT_SWITCH_RATIO, GIB_SHORT_MIN_DISTINCT = 30, 0.25, 0.70, 20
+                                           # 第2段階: 30〜59文字の短めのランダム列。短い分、判定は厳しめ(記号25%以上・切り替わり70%以上)
+NEW_DEVICE_LIMITS = ((60.0, 8), (600.0, 30))   # 「常連でも確認済みでもない端末」の投稿枠(1分8回・10分30回)。cookieなしの匿名枠と同じ。内容に関係なく連投を絞る
 GIB_STRIKE_WEIGHT = 3                      # 1回で違反3回分(すぐ「確認」の対象になる)
 GIB_ATTACK_COUNT, GIB_ATTACK_WINDOW = 5, 60.0   # サイト全体で1分に5回見つかったら、攻撃モードに入る(新規端末にTurnstile)
 # --- 違反の積み上げ ---
@@ -265,12 +268,16 @@ def _is_ascii_noise(text: str) -> bool:
     t = _URL_RE.sub(' ', t)
     t = re.sub(r'>>\d+', ' ', t)
     for run in _ASCII_RUN_RE.findall(t):
-        if len(run) < GIB_MIN_RUN:
+        if len(run) < GIB_SHORT_RUN:
             continue
         cl = [_cls(c) for c in run]
         symbols = sum(1 for c in cl if c == 4) / len(run)
         switches = sum(1 for a, b in zip(cl, cl[1:]) if a != b) / (len(run) - 1)
-        if symbols >= GIB_SYMBOL_RATIO and switches >= GIB_SWITCH_RATIO and len(set(run)) >= GIB_MIN_DISTINCT:
+        distinct = len(set(run))
+        if len(run) >= GIB_MIN_RUN:
+            if symbols >= GIB_SYMBOL_RATIO and switches >= GIB_SWITCH_RATIO and distinct >= GIB_MIN_DISTINCT:
+                return True
+        elif symbols >= GIB_SHORT_SYMBOL_RATIO and switches >= GIB_SHORT_SWITCH_RATIO and distinct >= GIB_SHORT_MIN_DISTINCT:
             return True
     return False
 
@@ -411,6 +418,10 @@ async def check_post(ip, token, dev, content, thread_id=0, *, is_member=False,
     if _is_gibberish(content):
         # ランダム文字列の連投(ボット)。内容そのものが決め手なので、IPやcookieを変えて来ても同じように止まる。
         _strike(keys, now, GIB_STRIKE_WEIGHT)
+        if _strike_count(keys, now) >= STRIKES_FOR_MUTE and not _is_verified(keys, now):
+            # 繰り返す端末は、普通の文面を混ぜて投稿してもしばらく止める(確認を通った端末は除く)
+            for k in keys:
+                _muted[k] = now + MUTE_SECONDS
         _slide(_gib_site, now, GIB_ATTACK_WINDOW)
         _gib_site.append(now)
         if len(_gib_site) >= GIB_ATTACK_COUNT:
@@ -425,7 +436,14 @@ async def check_post(ip, token, dev, content, thread_id=0, *, is_member=False,
         return Decision('wait', w, 'muted', f'投稿が集中しています。{w}秒ほどお待ちください。')
 
     # --- ペース ---
-    wait, hard = _pace_wait(keys, now, ANON_LIMITS if anon else REPLY_LIMITS, REPLY_MIN_INTERVAL)
+    trusted = _is_trusted(keys, is_member, now)
+    if anon:
+        limits = ANON_LIMITS
+    elif trusted or verified:
+        limits = REPLY_LIMITS
+    else:
+        limits = NEW_DEVICE_LIMITS       # 新規端末は少し厳しめ(常連・会員・確認済みは従来どおり)
+    wait, hard = _pace_wait(keys, now, limits, REPLY_MIN_INTERVAL)
     if wait:
         if hard:
             _strike(keys, now)
@@ -457,7 +475,6 @@ async def check_post(ip, token, dev, content, thread_id=0, *, is_member=False,
                 reasons.append('campaign')
 
     # --- 確認が必要か ---
-    trusted = _is_trusted(keys, is_member, now)
     if _strike_count(keys, now) >= STRIKES_FOR_CHALLENGE:
         reasons.append('strikes')
     if _is_robotic(keys, now):
