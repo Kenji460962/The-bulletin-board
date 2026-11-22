@@ -17,6 +17,7 @@
 - 一覧のチェックボックスで選んだ行(最大200件)、または絞り込み結果すべて(最大1000件)を削除できる。
 - 必ず確認画面(対象の一覧つき)を挟み、そのうえで自分のパスワードを再入力する。CSRFトークンも必須。
 - 閲覧のみのテーブル・複合主キーのテーブル・DELETE_BLOCKED_TABLES のテーブルは削除できない。
+- users などで role が admin の行と、ログイン中の自分自身の行は、選択に含まれていると削除できない。
 - 1回の削除は1トランザクション。件数が合わなければ全部取り消す。
 - 削除した行の中身(伏せ列は除く)を admin_delete_log に残す。
 - 環境変数 ADMIN_DB_DELETE=0 で、削除だけを無効にできる。ADMIN_DB_DELETE_BLOCK=表1,表2 で削除禁止の表を足せる。
@@ -50,7 +51,7 @@ READONLY_TABLES = {
     "point_history", "casino_bets", "casino_sessions", "adem_conversions",
     "market_purchases", "page_views", "active_users", "admin_audit_log", "admin_delete_log",
 }
-DELETE_BLOCKED_TABLES = {"members", "users", "accounts", "staff", "staffs", "staff_accounts"}   # 削除禁止(アカウント本体など)
+DELETE_BLOCKED_TABLES = {"members", "accounts", "staff", "staffs", "staff_accounts"}   # 削除禁止(users は下の保護つきで削除できる)
 MAX_DELETE_SELECTED, MAX_DELETE_FILTER, PREVIEW_ROWS = 200, 1000, 20
 MONEY_COL_RE = re.compile(r"point|balance|coin|chip|money|bank", re.I)
 AUDIT_DDL = """CREATE TABLE IF NOT EXISTS admin_audit_log (
@@ -543,6 +544,20 @@ async def _filter_keys(conn, table, dk, fcol, fval, limit):
         await cur.close()
 
 
+def _protected(table, shown, rows, request) -> str:
+    """消してはいけない行が含まれていれば理由を返す(なければ空文字)。
+    ・role が admin の行(管理者アカウント)  ・users テーブルでは、いまログインしている自分自身"""
+    if "role" in shown:
+        i = shown.index("role")
+        if any(str(r[i] or "").strip().lower() == "admin" for r in rows):
+            return "管理者(role = admin)の行が含まれているため、削除できません。選択から外してください。"
+    if table == "users":
+        me = str(request.session.get("staff_id") or "")
+        if me and "id" in shown and any(str(r[shown.index("id")]) == me for r in rows):
+            return "いまログインしている自分自身の行が含まれているため、削除できません。"
+    return ""
+
+
 def _delete_err(table, msg, status=400):
     return _page("削除できません", f"<h1>削除できません</h1><div class='err'>{_e(msg)}</div><a href='/admin/db/{quote(table)}'>戻る</a>", status)
 
@@ -619,14 +634,20 @@ async def db_delete(request: Request, table: str):
             return _delete_err(table, "対象の行がありません。")
 
         if step != "do":
-            sample = await _fetch_by_keys(conn, table, shown, dk, keys[:PREVIEW_ROWS])
-            if not sample:
+            rows_all = await _fetch_by_keys(conn, table, shown, dk, keys)
+            if not rows_all:
                 return _delete_err(table, "対象の行が見つかりません(すでに削除されています)。", 404)
-            return _delete_preview(table, shown, sample, len(keys), mode, keys, fcol, fval, request)
+            bad = _protected(table, shown, rows_all, request)
+            if bad:
+                return _delete_err(table, bad, 403)
+            return _delete_preview(table, shown, rows_all[:PREVIEW_ROWS], len(keys), mode, keys, fcol, fval, request)
 
         found = await _fetch_by_keys(conn, table, shown, dk, keys)
         if not found:
             return _delete_err(table, "対象の行が見つかりません(すでに削除されています)。", 404)
+        bad = _protected(table, shown, found, request)
+        if bad:
+            return _delete_err(table, bad, 403)
         try:
             await conn.execute(DELETE_LOG_DDL)
             ts = time.strftime("%Y-%m-%d %H:%M:%S")
