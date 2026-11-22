@@ -6882,11 +6882,24 @@ async def market_page(request: Request):
     balance = None
     if current_member:
         balance = await points_service.get_balance(current_member['id'])
-    items = await market_service.list_items(item_type=item_type)
+    # スレ一覧と同じ ?page=N 方式のページ分割。
+    # 暫定: list_items() の返す一覧をここで切り出している。SQL側(LIMIT/OFFSET)での
+    # 分割は market_service.py を確認してから行う。
+    try:
+        page = max(1, int(request.query_params.get('page', 1)))
+    except (TypeError, ValueError):
+        page = 1
+    per_page = 20
+    start = (page - 1) * per_page
+    all_items = await market_service.list_items(item_type=item_type) or []
+    items = all_items[start:start + per_page]
+    has_next = len(all_items) > start + per_page
     for it in items:
         it['created_at'] = _to_jst_string(it.get('created_at'))
     return templates.TemplateResponse(request, 'market.html', {
         'items': items,
+        'current_page': page,
+        'has_next': has_next,
         'current_type': item_type,
         'current_member': current_member,
         'balance': balance,
