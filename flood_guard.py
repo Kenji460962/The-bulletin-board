@@ -93,6 +93,8 @@ VERIFY_CALLS_PER_MIN = 8                   # 確認APIを叩く回数の上限(�
 FALLBACK_WAIT = 20                         # Turnstile未設定時のスローレーン: 端末は20秒に1回
 FALLBACK_IP_POSTS = 6                      #   ・同じIPの未確認端末は、全員合わせて20秒に6回(攻撃/使い捨てcookieのときだけ)
 FALLBACK_GLOBAL_POSTS = 15                 #   ・攻撃モード中の未確認端末は、サイト全体で10秒に15回
+# --- 新規登録 ---
+REGISTER_MIN_FILL = 2.0                    # 登録フォームを開いてからこの秒数未満の送信は自動化とみなす(パスワードマネージャーの自動入力を考えて短め)
 # --- ハニーポット/フォームトークン ---
 FORM_MIN_FILL = 1.0                        # ページ表示からこの秒数未満の送信は自動化とみなす
 FORM_TOKEN_TTL = 6 * 3600
@@ -638,6 +640,32 @@ async def check_post(ip, token, dev, content, thread_id=0, *, is_member=False,
         _campaign.setdefault(ch, deque()).append((now, primary))
     if not trusted and not verified:
         _ip_ids.setdefault(ipk, deque()).append((now, primary))
+    return _OK
+
+
+async def check_register(ip, form_token=None, honeypot=None, turnstile_token=None) -> Decision:
+    """新規登録の送信がボットでないか確認する(app.py の /register から呼ぶ)。
+      ・ハニーポット欄に入力がある → 拒否
+      ・署名つきフォームトークンが無い/古い(=ページを開かずに直接POST) → 拒否
+      ・ページ表示から REGISTER_MIN_FILL 秒未満 → 拒否
+      ・Turnstile が設定されている(TURNSTILE_SECRET / TURNSTILE_SITEKEY)ときは、通ったことを必須にする
+    登録数の制限(端末・IPごと)はDBで数えるため app.py 側で行う。"""
+    if ip in security_guard.TRUSTED_IPS:
+        return _OK
+    if honeypot:
+        return Decision('reject', 0, 'honeypot', '登録できませんでした。')
+    age = _form_age(form_token)
+    if age is None:
+        return Decision('reject', 0, 'no_form', 'ページの有効期限が切れました。読み込み直してから、もう一度お試しください。')
+    if age < REGISTER_MIN_FILL:
+        return Decision('reject', 0, 'too_fast', '入力が速すぎます。少し待ってからもう一度お試しください。')
+    if TURNSTILE_SECRET:
+        if not turnstile_token:
+            return Decision('reject', 0, 'no_turnstile', '「ボットでないことの確認」を完了してから登録してください。'
+                            '表示されない場合は、広告ブロッカーやネットワークの制限が原因のことがあります。別のブラウザや回線でもお試しください。')
+        # remoteip は渡さない(任意の項目)。ページを開いてから送信するまでにIPが変わる人(回線の切り替え・回転するプロキシ)を弾かないため。
+        if not await _verify_turnstile(turnstile_token, None):
+            return Decision('reject', 0, 'turnstile_failed', '確認に失敗しました。もう一度お試しください。')
     return _OK
 
 
