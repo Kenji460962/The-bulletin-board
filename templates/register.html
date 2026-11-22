@@ -25,7 +25,10 @@
   .error { background:#FEF2F2; color:var(--red); padding:10px 12px; border-radius:var(--radius); font-size:13px; margin-bottom:16px; }
   .links { margin-top:16px; font-size:13px; text-align:center; }
   .links a { color:var(--primary); text-decoration:none; }
+  .hp { position:absolute; left:-9999px; top:auto; width:1px; height:1px; overflow:hidden; }
+  .cf-turnstile { margin-top:8px; }
 </style>
+{% if turnstile_sitekey %}<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>{% endif %}
 </head>
 <body>
   <div class="card">
@@ -48,7 +51,16 @@
       <input type="email" name="email">
       <div class="hint">登録すると確認メールが届き、パスワードを忘れた際に再設定できます。</div>
 
+      <!-- ボット対策: 人間には見えない欄(ハニーポット)と、ページ表示時刻の署名つきトークン -->
+      <div class="hp" aria-hidden="true">
+        <label>Website</label>
+        <input type="text" name="website" tabindex="-1" autocomplete="off">
+      </div>
+      <input type="hidden" name="ft" value="{{ form_token }}">
+      {% if turnstile_sitekey %}<div class="cf-turnstile" data-sitekey="{{ turnstile_sitekey }}"></div>{% endif %}
+
       <button type="submit">登録する</button>
+      <div class="hint" style="margin-top:12px;">登録したばかりのアカウントは、しばらくのあいだ書き込みの頻度に少し制限がかかります。</div>
     </form>
     <div class="links">
       すでにアカウントをお持ちですか？ <a href="/login">ログイン</a>
