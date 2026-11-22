@@ -235,6 +235,11 @@ async def _ensure_ban_schema():
             "ip_key TEXT NOT NULL, device_hash TEXT NOT NULL, reason TEXT, banned_at TEXT, "
             "PRIMARY KEY (ip_key, device_hash))"
         )
+        # サイレントBAN(本人には通知せず、書き込みは保存・配信しない)
+        await conn.execute(
+            "CREATE TABLE IF NOT EXISTS shadow_bans ("
+            "shadow_key TEXT PRIMARY KEY, reason TEXT, banned_at TEXT)"
+        )
         cur = await conn.execute("PRAGMA table_info(replies)")
         cols = [r[1] for r in await cur.fetchall()]
         await cur.close()
@@ -1615,6 +1620,114 @@ async def ws_is_banned(websocket: WebSocket) -> bool:
     except Exception:
         pass
     return False
+
+
+# ---------------------------------------------------------------------
+# サイレントBAN: 対象者の書き込みは「保存も配信もせず」、本人の画面にだけ投稿できたように見せる。
+#   識別子: user_bbs_token / bbs_dev の2本のcookie と 会員public_id。どれか1つ一致すれば対象で、残りも自動で紐づく。
+#   負荷: 判定は書き込み時だけ。同じ識別子の組は15秒キャッシュ(正常な人も含めて15秒に1回しかDBを引かない)。
+# ---------------------------------------------------------------------
+_SHADOW_CACHE = {}        # キー集合 -> (結果, 時刻)
+_SHADOW_CACHE_TTL = 15    # 秒。複数workerの間で反映が最大この秒数ずれる
+_SHADOW_LAST = {}         # 識別子 -> 最後に偽レスを返した時刻(連打で偽レス生成のクエリを増幅させないため)
+_SHADOW_MIN_INTERVAL = 2.0   # 通常の投稿ペース(flood_guard.REPLY_MIN_INTERVAL)と同じにして、挙動を揃える
+
+
+def _shadow_keys(token, dev_token, public_id):
+    ks = []
+    if _valid_token(token):
+        ks.append(f't:{token}')
+    if _valid_token(dev_token):
+        ks.append(f'd:{dev_token}')
+    if public_id and public_id != 'STAFF':
+        ks.append(f'm:{public_id}')
+    return ks
+
+
+async def _shadow_add(keys, reason):
+    now_iso = datetime.utcnow().isoformat()
+    for k in keys:
+        await execute_query(
+            "INSERT OR IGNORE INTO shadow_bans (shadow_key, reason, banned_at) VALUES (?, ?, ?)",
+            [k, reason, now_iso])
+    _SHADOW_CACHE.clear()
+
+
+async def is_shadow_banned(token, dev_token, public_id) -> bool:
+    ks = _shadow_keys(token, dev_token, public_id)
+    if not ks:
+        return False
+    ck, now = tuple(ks), time.time()
+    c = _SHADOW_CACHE.get(ck)
+    if c and now - c[1] < _SHADOW_CACHE_TTL:
+        return c[0]
+    try:
+        ph = ",".join("?" * len(ks))
+        rows = await execute_query(f"SELECT shadow_key FROM shadow_bans WHERE shadow_key IN ({ph})", ks)
+    except Exception as e:
+        print(f"サイレントBAN判定エラー: {e}")
+        return False
+    hit = bool(rows)
+    if hit and len(rows) < len(ks):
+        # 片方のcookieを作り直されても追えるよう、持っている識別子を全部紐づける
+        asyncio.create_task(_shadow_add(ks, 'linked'))
+    if len(_SHADOW_CACHE) > 5000:
+        _SHADOW_CACHE.clear()
+    _SHADOW_CACHE[ck] = (hit, now)
+    return hit
+
+
+async def _shadow_post_response(request, thread_id, author_input, content, user_id, poster_public_id):
+    """保存も配信もせず、「投稿できた」ように見える偽のレスだけを返す。"""
+    # 連打されても偽レス生成(DBクエリ)が増えないよう、通常と同じ最短間隔(2秒)で止める。メッセージも本物と同じ。
+    now = time.time()
+    last = max((_SHADOW_LAST.get(k, 0) for k in _shadow_keys(
+        request.cookies.get('user_bbs_token'), request.cookies.get(BAN_DEV_COOKIE), poster_public_id)), default=0)
+    if now - last < _SHADOW_MIN_INTERVAL:
+        w = int(_SHADOW_MIN_INTERVAL - (now - last)) + 1
+        return json_resp({"success": False, "error": f"連続投稿はできません。{w}秒お待ちください。", "retry_after": w}, 429)
+    if len(_SHADOW_LAST) > 5000:
+        _SHADOW_LAST.clear()
+    for k in _shadow_keys(request.cookies.get('user_bbs_token'), request.cookies.get(BAN_DEV_COOKIE), poster_public_id):
+        _SHADOW_LAST[k] = now
+
+    tasks = [
+        execute_query("SELECT ip_address, user_id FROM threads WHERE id = ?", [thread_id]),
+        execute_query("SELECT COUNT(*) as cnt FROM replies WHERE thread_id = ?", [thread_id]),
+    ]
+    if poster_public_id:
+        tasks.append(get_member_icon_path(request))
+    res = await asyncio.gather(*tasks, return_exceptions=True)
+
+    content_str = re.sub(r'(https?://[^\s<>]+)',
+                         r'<a href="\1" target="_blank" style="color: #38bdf8; text-decoration: underline;">\1</a>', content)
+    content_str = re.sub(r'&gt;&gt;(\d+)|>>(\d+)',
+                         r'<a href="#post-\1\2" class="post-anchor" onclick="scrollToPost(\1\2); return false;">&gt;&gt;\1\2</a>',
+                         content_str)
+
+    fake = {
+        'id': -int(time.time() * 1000),     # 負のID: 本物のレスと衝突しない・新着取得のafter_idにも影響しない
+        'thread_id': thread_id,
+        'author': author_input,
+        'content': content_str,
+        'date': (datetime.utcnow() + timedelta(hours=9)).strftime('%Y-%m-%d %H:%M:%S'),
+        'user_id': user_id,
+        'is_admin': 0, 'role': None, 'image_url': '',
+        'poster_public_id': poster_public_id,
+        'is_op': False, 'post_num': None, 'icon_path': None,
+    }
+    if not isinstance(res[0], Exception) and res[0]:
+        op_user_id = resolve_op_user_id(res[0][0])
+        fake['is_op'] = bool(op_user_id) and user_id == op_user_id
+    if not isinstance(res[1], Exception) and res[1]:
+        fake['post_num'] = res[1][0]['cnt'] + 1
+    if poster_public_id and len(res) > 2 and not isinstance(res[2], Exception):
+        fake['icon_path'] = res[2]
+    try:
+        await _attach_reply_fonts([fake])   # 購入フォントも本物と同じように反映(これが無いと気づかれる)
+    except Exception:
+        pass
+    return {"success": True, "reply": fake}
 
 
 def _set_id_cookies(response, request: Request, cookies: dict):
@@ -3855,6 +3968,14 @@ async def thread_view(request: Request, thread_id: int):
         content = html.escape(content)
         content = re.sub(r'&gt;&gt;(\d+)', r'>>\1', content)
 
+        # サイレントBAN: 保存・画像アップロード・ポイント付与・配信をすべて飛ばし、本人にだけ偽のレスを返す
+        if not staff_role and await is_shadow_banned(
+                request.cookies.get('user_bbs_token'), request.cookies.get(BAN_DEV_COOKIE), poster_public_id):
+            _up = form.get('image')
+            if not (content.strip() or (_up is not None and getattr(_up, 'filename', ''))):
+                return json_resp({"success": False, "error": "書き込み内容が空です。"}, 400)   # 本物と同じ挙動
+            return await _shadow_post_response(request, thread_id, author_input, content, user_id, poster_public_id)
+
         now = time.time()
         if not staff_role:
             # 連投・同文コピペ・機械的な間隔・攻撃時の新規端末を、IPではなく「端末(cookie)」単位で判定する。
@@ -4496,6 +4617,40 @@ async def ban_user(request: Request, thread_id: int, reply_id: int):
     except Exception as e:
         print(f"BANエラー: {e}")
         return text_resp(f"エラーが発生しました: {e}", 500)
+
+
+async def _shadow_target_keys(reply_id):
+    rows = await execute_query(
+        "SELECT poster_public_id, visitor_token, visitor_dev, role, user_id FROM replies WHERE id = ?", [reply_id])
+    if not rows:
+        return None, []
+    r = rows[0]
+    if r.get('role') or r.get('user_id') == 'STAFF':
+        return 'protected', []
+    return 'ok', _shadow_keys(r.get('visitor_token'), r.get('visitor_dev'), r.get('poster_public_id'))
+
+
+@app.post('/shadow_ban/{thread_id}/{reply_id}')
+async def shadow_ban_user(request: Request, thread_id: int, reply_id: int):
+    if not can_manage_board(request):
+        return text_resp("権限がありません", 403)
+    status, keys = await _shadow_target_keys(reply_id)
+    if status == 'protected':
+        return text_resp("スタッフはサイレントBANできません。", 403)
+    if keys:
+        await _shadow_add(keys, f'reply_id={reply_id}')
+    return RedirectResponse(url=request.headers.get('referer') or '/', status_code=303)
+
+
+@app.post('/shadow_unban/{thread_id}/{reply_id}')
+async def shadow_unban_user(request: Request, thread_id: int, reply_id: int):
+    if not can_manage_board(request):
+        return text_resp("権限がありません", 403)
+    _, keys = await _shadow_target_keys(reply_id)
+    for k in keys:
+        await execute_query("DELETE FROM shadow_bans WHERE shadow_key = ?", [k])
+    _SHADOW_CACHE.clear()
+    return RedirectResponse(url=request.headers.get('referer') or '/', status_code=303)
 
 
 @app.post('/ban_thread_owner/{thread_id}')
