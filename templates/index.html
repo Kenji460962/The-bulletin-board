@@ -57,6 +57,10 @@
             if (saved === 'dark') {
                 document.documentElement.setAttribute('data-theme', 'dark');
             }
+            try {
+                var fs = parseFloat(localStorage.getItem('talk_ch_font_scale'));
+                if (fs >= 0.7 && fs <= 1.6) document.documentElement.style.setProperty('--fs-scale', fs);
+            } catch (e) {}
         })();
     </script>
 
@@ -126,7 +130,7 @@
             font-family: 'Inter', "Hiragino Kaku Gothic ProN", "Yu Gothic", "MS PGothic", sans-serif;
             margin: 0;
             min-height: 100vh;
-            font-size: 16px;
+            font-size: calc(16px * var(--fs-scale, 1));
             line-height: 1.65;
         }
 
@@ -224,12 +228,12 @@
             width: 36px; height: 36px; border-radius: 50%; flex: 0 0 auto;
             display: flex; align-items: center; justify-content: center;
             background: var(--primary-soft); color: var(--primary);
-            font-size: 15px; font-weight: 700; overflow: hidden;
+            font-size: calc(15px * var(--fs-scale, 1)); font-weight: 700; overflow: hidden;
         }
         .sidebar-account-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
         .sidebar-account-name {
             min-width: 0;
-            font-size: 14.5px;
+            font-size: calc(14.5px * var(--fs-scale, 1));
             font-weight: 700;
             overflow: hidden;
             text-overflow: ellipsis;
@@ -259,16 +263,16 @@
 
         .brand-name {
             display: flex; align-items: center; gap: 8px;
-            font-size: 24px; font-weight: 800; letter-spacing: -0.01em;
+            font-size: calc(24px * var(--fs-scale, 1)); font-weight: 800; letter-spacing: -0.01em;
             margin: 0 0 4px;
             color: var(--text);
         }
         .brand-name img { width: 28px; height: 28px; border-radius: var(--radius-sm); display: block; }
         .brand-name .accent { color: var(--primary); }
-        .brand-sub { font-size: 12px; color: var(--text-muted); }
+        .brand-sub { font-size: calc(12px * var(--fs-scale, 1)); color: var(--text-muted); }
 
         .side-section-label {
-            font-size: 11px;
+            font-size: calc(11px * var(--fs-scale, 1));
             font-weight: 700;
             color: var(--text-faint);
             text-transform: uppercase;
@@ -284,7 +288,7 @@
             border: none;
             color: var(--text-muted);
             font-family: inherit;
-            font-size: 15.5px;
+            font-size: calc(15.5px * var(--fs-scale, 1));
             font-weight: 600;
             line-height: 1.6;
             text-decoration: none;
@@ -314,10 +318,10 @@
             user-select: none;
         }
         .side-collapsible-head span.label {
-            font-size: 11px; font-weight: 700; color: var(--text-faint);
+            font-size: calc(11px * var(--fs-scale, 1)); font-weight: 700; color: var(--text-faint);
             text-transform: uppercase; letter-spacing: 0.03em;
         }
-        .side-collapsible-head .chev { color: var(--text-faint); font-size: 11px; transition: transform 0.15s ease; }
+        .side-collapsible-head .chev { color: var(--text-faint); font-size: calc(11px * var(--fs-scale, 1)); transition: transform 0.15s ease; }
         .side-collapsible-head.collapsed .chev { transform: rotate(-90deg); }
         .side-collapsible-body { display: flex; flex-direction: column; gap: 1px; }
         .side-collapsible-body.collapsed { display: none; }
@@ -355,7 +359,7 @@
         }
         .search-box input {
             border: none; outline: none; background: transparent;
-            font-family: inherit; font-size: 15px; color: var(--text);
+            font-family: inherit; font-size: calc(15px * var(--fs-scale, 1)); color: var(--text);
             flex: 1 1 auto; padding: 0; min-width: 0;
         }
         .search-box input::placeholder { color: var(--text-faint); }
@@ -380,7 +384,7 @@
             border: 1px solid var(--card-border);
             background: var(--card-bg);
             color: var(--text);
-            font-size: 18px;
+            font-size: calc(18px * var(--fs-scale, 1));
             line-height: 1;
             cursor: pointer;
         }
@@ -412,7 +416,7 @@
             border: 1px solid var(--card-border);
             color: var(--text-muted);
             font-weight: 600;
-            font-size: 12.5px;
+            font-size: calc(12.5px * var(--fs-scale, 1));
             padding: 7px 12px;
             border-radius: var(--radius-sm);
             white-space: nowrap;
@@ -427,7 +431,7 @@
         .online-wrap { position: relative; flex-shrink: 0; }
         .online-pill-btn { cursor: pointer; font-family: inherit; }
         .online-pill-btn:hover, .online-pill-btn[aria-expanded="true"] { border-color: var(--primary); color: var(--primary); }
-        .online-pill-btn .online-caret { font-size: 9px; opacity: .7; transition: transform .15s; }
+        .online-pill-btn .online-caret { font-size: calc(9px * var(--fs-scale, 1)); opacity: .7; transition: transform .15s; }
         .online-pill-btn[aria-expanded="true"] .online-caret { transform: rotate(180deg); }
         .online-panel {
             position: absolute; right: 0; top: calc(100% + 8px); z-index: 60;
@@ -437,20 +441,20 @@
             padding: 12px 14px; text-align: left;
         }
         .online-panel[hidden] { display: none; }
-        .online-panel-head { font-size: 12.5px; font-weight: 700; color: var(--text); margin-bottom: 2px; }
-        .online-panel-sub { font-size: 11.5px; color: var(--text-faint); margin-bottom: 8px; }
-        .online-panel h4 { margin: 10px 0 4px; font-size: 11.5px; font-weight: 700; color: var(--text-muted); }
+        .online-panel-head { font-size: calc(12.5px * var(--fs-scale, 1)); font-weight: 700; color: var(--text); margin-bottom: 2px; }
+        .online-panel-sub { font-size: calc(11.5px * var(--fs-scale, 1)); color: var(--text-faint); margin-bottom: 8px; }
+        .online-panel h4 { margin: 10px 0 4px; font-size: calc(11.5px * var(--fs-scale, 1)); font-weight: 700; color: var(--text-muted); }
         .online-list { list-style: none; margin: 0; padding: 0; }
         .online-list li {
             display: flex; align-items: center; justify-content: space-between; gap: 8px;
-            padding: 6px 0; border-top: 1px solid var(--card-border); font-size: 13px; color: var(--text);
+            padding: 6px 0; border-top: 1px solid var(--card-border); font-size: calc(13px * var(--fs-scale, 1)); color: var(--text);
         }
         .online-list li:first-child { border-top: none; }
         .online-list a { color: var(--primary); text-decoration: none; font-weight: 600; overflow-wrap: anywhere; }
         .online-list a:hover { text-decoration: underline; }
-        .online-id { color: var(--text-faint); font-size: 12px; white-space: nowrap; }
-        .online-me { color: var(--green); font-size: 11px; font-weight: 700; white-space: nowrap; }
-        .online-empty { color: var(--text-faint); font-size: 12.5px; padding: 8px 0; }
+        .online-id { color: var(--text-faint); font-size: calc(12px * var(--fs-scale, 1)); white-space: nowrap; }
+        .online-me { color: var(--green); font-size: calc(11px * var(--fs-scale, 1)); font-weight: 700; white-space: nowrap; }
+        .online-empty { color: var(--text-faint); font-size: calc(12.5px * var(--fs-scale, 1)); padding: 8px 0; }
 
         .icon-btn {
             border-radius: var(--radius-sm);
@@ -458,7 +462,7 @@
             background: var(--card-bg);
             color: var(--text-muted);
             display: flex; align-items: center; justify-content: center;
-            font-size: 12.5px;
+            font-size: calc(12.5px * var(--fs-scale, 1));
             font-weight: 600;
             padding: 7px 12px;
             cursor: pointer;
@@ -473,7 +477,7 @@
             background: var(--primary);
             color: #fff;
             display: flex; align-items: center; justify-content: center;
-            font-size: 12.5px;
+            font-size: calc(12.5px * var(--fs-scale, 1));
             font-weight: 600;
             padding: 7px 12px;
             cursor: pointer;
@@ -493,7 +497,7 @@
             border: 1px solid var(--primary);
             color: var(--primary);
             font-weight: 600;
-            font-size: 12.5px;
+            font-size: calc(12.5px * var(--fs-scale, 1));
             padding: 7px 12px;
             border-radius: var(--radius-sm);
             white-space: nowrap;
@@ -580,21 +584,21 @@
             width: 64px; height: 64px; border-radius: 50%; flex: 0 0 auto;
             display: flex; align-items: center; justify-content: center;
             background: var(--primary-soft); color: var(--primary);
-            font-size: 24px; font-weight: 700; overflow: hidden;
+            font-size: calc(24px * var(--fs-scale, 1)); font-weight: 700; overflow: hidden;
         }
         .my-profile-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
         .my-profile-headtext { min-width: 0; }
         .my-profile-fulllink {
             display: inline-block;
             margin-top: 4px;
-            font-size: 12.5px;
+            font-size: calc(12.5px * var(--fs-scale, 1));
             color: var(--text-muted);
             text-decoration: none;
         }
         .my-profile-fulllink:hover { color: var(--primary); text-decoration: underline; }
         .my-profile-bio {
             color: var(--text-muted);
-            font-size: 14.5px;
+            font-size: calc(14.5px * var(--fs-scale, 1));
             white-space: pre-wrap;
             margin: 0 0 16px;
         }
@@ -608,12 +612,12 @@
             margin-bottom: 16px;
         }
         .my-profile-stat { flex: 1 1 100px; text-align: center; }
-        .my-profile-stat-value { display: block; font-size: 20px; font-weight: 800; color: var(--text); }
-        .my-profile-stat-label { display: block; font-size: 12px; color: var(--text-faint); margin-top: 2px; }
+        .my-profile-stat-value { display: block; font-size: calc(20px * var(--fs-scale, 1)); font-weight: 800; color: var(--text); }
+        .my-profile-stat-label { display: block; font-size: calc(12px * var(--fs-scale, 1)); color: var(--text-faint); margin-top: 2px; }
         .my-profile-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
         .panel-title {
-            font-size: 16px;
+            font-size: calc(16px * var(--fs-scale, 1));
             font-weight: 700;
             line-height: 1.6;
             margin: 0 0 10px;
@@ -631,7 +635,7 @@
             border-radius: var(--radius-sm);
             padding: 8px 10px;
             font-family: inherit;
-            font-size: 13.5px;
+            font-size: calc(13.5px * var(--fs-scale, 1));
             outline: none;
             transition: border-color 0.15s ease;
         }
@@ -646,7 +650,7 @@
             padding: 8px 16px;
             font-family: inherit;
             font-weight: 600;
-            font-size: 13.5px;
+            font-size: calc(13.5px * var(--fs-scale, 1));
             cursor: pointer;
             transition: background 0.15s ease;
         }
@@ -665,7 +669,7 @@
             display: flex; align-items: center; gap: 6px; margin: 0;
         }
         .thread-toolbar-row label {
-            font-size: 12.5px; color: var(--text-muted); font-weight: 600; white-space: nowrap;
+            font-size: calc(12.5px * var(--fs-scale, 1)); color: var(--text-muted); font-weight: 600; white-space: nowrap;
         }
 
         #thread-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
@@ -691,14 +695,14 @@
             display: flex; align-items: center; gap: 6px; margin-bottom: 3px; flex-wrap: wrap;
         }
         .thread-badge {
-            font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: var(--radius-pill);
+            font-size: calc(11px * var(--fs-scale, 1)); font-weight: 600; padding: 1px 7px; border-radius: var(--radius-pill);
             background: var(--primary-soft); color: var(--primary);
         }
         .thread-badge.pin { background: var(--amber-soft); color: var(--amber); }
-        .thread-date { font-size: 11.5px; color: var(--text-faint); }
+        .thread-date { font-size: calc(11.5px * var(--fs-scale, 1)); color: var(--text-faint); }
 
         .thread-tag {
-            font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: var(--radius-pill);
+            font-size: calc(11px * var(--fs-scale, 1)); font-weight: 600; padding: 1px 8px; border-radius: var(--radius-pill);
             background: none; border: 1px solid var(--card-border); color: var(--text-muted);
             text-decoration: none;
         }
@@ -707,12 +711,12 @@
         /* ---- スレ主（作成者）表示 ---- */
         .thread-op {
             display: inline-flex; align-items: center; gap: 4px;
-            font-size: 11.5px; color: var(--text-faint); white-space: nowrap;
+            font-size: calc(11.5px * var(--fs-scale, 1)); color: var(--text-faint); white-space: nowrap;
         }
         .thread-op-avatar {
             width: 16px; height: 16px; border-radius: 50%; flex: none;
             display: flex; align-items: center; justify-content: center;
-            font-size: 9px; font-weight: 700; overflow: hidden; line-height: 1;
+            font-size: calc(9px * var(--fs-scale, 1)); font-weight: 700; overflow: hidden; line-height: 1;
             background: var(--primary-soft); color: var(--primary);
         }
         .thread-op-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -724,14 +728,14 @@
             background: #DC2626; color: #fff; border-radius: 999px;
             min-width: 16px; height: 16px; padding: 0 4px;
             display: flex; align-items: center; justify-content: center;
-            font-size: 10px; font-weight: 700; line-height: 1;
+            font-size: calc(10px * var(--fs-scale, 1)); font-weight: 700; line-height: 1;
         }
 
         /* ---- 右上のメンバーピル内アイコン ---- */
         .member-pill-avatar {
             width: 20px; height: 20px; border-radius: 50%; flex: none;
             display: flex; align-items: center; justify-content: center;
-            font-size: 10px; font-weight: 700; overflow: hidden; line-height: 1;
+            font-size: calc(10px * var(--fs-scale, 1)); font-weight: 700; overflow: hidden; line-height: 1;
             background: var(--card-bg); color: var(--primary);
         }
         .member-pill-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -753,12 +757,12 @@
             margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--card-border);
         }
         .filter-row-label {
-            font-size: 12px; color: var(--text-muted); font-weight: 600;
+            font-size: calc(12px * var(--fs-scale, 1)); color: var(--text-muted); font-weight: 600;
             flex: 0 0 auto; margin-right: 2px;
         }
         .filter-pill {
             display: inline-flex; align-items: center; gap: 4px;
-            font-size: 12px; font-weight: 600;
+            font-size: calc(12px * var(--fs-scale, 1)); font-weight: 600;
             padding: 5px 10px;
             border-radius: var(--radius-sm);
             border: 1px solid var(--card-border);
@@ -773,7 +777,7 @@
         .thread-link {
             color: var(--text) !important;
             font-weight: 700;
-            font-size: 15.5px;
+            font-size: calc(15.5px * var(--fs-scale, 1));
             line-height: 1.6;
             text-decoration: none;
             display: block;
@@ -787,25 +791,25 @@
             flex: 0 0 auto;
             display: flex; align-items: center; gap: 12px;
         }
-        .res-count { color: var(--text-muted); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
-        .active-viewers { color: var(--green); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+        .res-count { color: var(--text-muted); font-size: calc(12.5px * var(--fs-scale, 1)); font-weight: 600; white-space: nowrap; }
+        .active-viewers { color: var(--green); font-size: calc(12.5px * var(--fs-scale, 1)); font-weight: 600; white-space: nowrap; }
 
         .delete-thread-btn {
             background: var(--card-bg); color: var(--red); border: 1px solid #F1B4B4;
-            border-radius: var(--radius-sm); font-size: 11px; font-weight: 600;
+            border-radius: var(--radius-sm); font-size: calc(11px * var(--fs-scale, 1)); font-weight: 600;
             padding: 4px 9px; cursor: pointer;
         }
         .delete-thread-btn:hover { background: #FEE2E2; }
 
-        .empty-state { color: var(--text-muted); font-size: 13px; text-align: center; padding: 24px 0; }
+        .empty-state { color: var(--text-muted); font-size: calc(13px * var(--fs-scale, 1)); text-align: center; padding: 24px 0; }
 
         .pagination-row { margin-top: 14px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
         .page-link {
             background: var(--card-bg); color: var(--text); padding: 6px 14px; border-radius: var(--radius-sm);
-            text-decoration: none; border: 1px solid var(--card-border); font-size: 12.5px; font-weight: 600;
+            text-decoration: none; border: 1px solid var(--card-border); font-size: calc(12.5px * var(--fs-scale, 1)); font-weight: 600;
         }
         .page-link:hover { border-color: var(--primary); color: var(--primary); }
-        .page-indicator { color: var(--text-muted); font-size: 12.5px; font-weight: 600; }
+        .page-indicator { color: var(--text-muted); font-size: calc(12.5px * var(--fs-scale, 1)); font-weight: 600; }
         .page-link.page-current { background: var(--primary); color: #fff; border-color: var(--primary); cursor: default; }
 
         /* ---- ロビー：ヘッダー ---- */
@@ -813,7 +817,7 @@
             padding: 18px 0 20px;
         }
         .lobby-title {
-            font-size: 34px;
+            font-size: calc(34px * var(--fs-scale, 1));
             font-weight: 800;
             letter-spacing: -0.01em;
             margin: 0 0 6px;
@@ -821,7 +825,7 @@
         }
         .lobby-title .accent { color: var(--primary); }
         .lobby-desc {
-            font-size: 15px; color: var(--text-muted); line-height: 1.7;
+            font-size: calc(15px * var(--fs-scale, 1)); color: var(--text-muted); line-height: 1.7;
             max-width: 620px; margin: 0;
         }
 
@@ -853,9 +857,9 @@
         .category-tag.cat-indigo { background: #4F46E5; }
         .category-tag.cat-amber  { background: #B45309; }
         .category-row-text { min-width: 0; flex: 1 1 auto; }
-        .category-row-title { font-weight: 700; font-size: 15.5px; color: var(--text); line-height: 1.6; }
-        .category-row-desc { font-size: 14px; color: var(--text-muted); margin-top: 2px; line-height: 1.6; }
-        .category-row-chevron { flex: 0 0 auto; color: var(--text-faint); font-size: 15px; }
+        .category-row-title { font-weight: 700; font-size: calc(15.5px * var(--fs-scale, 1)); color: var(--text); line-height: 1.6; }
+        .category-row-desc { font-size: calc(14px * var(--fs-scale, 1)); color: var(--text-muted); margin-top: 2px; line-height: 1.6; }
+        .category-row-chevron { flex: 0 0 auto; color: var(--text-faint); font-size: calc(15px * var(--fs-scale, 1)); }
 
         /* ---- 右カラム：人気スレ ---- */
         .popular-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
@@ -873,7 +877,7 @@
             align-items: center;
             justify-content: center;
             border-radius: 50%;
-            font-size: 11px;
+            font-size: calc(11px * var(--fs-scale, 1));
             font-weight: 700;
             color: var(--text-faint);
             background: transparent;
@@ -891,17 +895,17 @@
         }
         .popular-title {
             flex: 1 1 auto; min-width: 0;
-            font-size: 14.5px; font-weight: 600; color: var(--text);
+            font-size: calc(14.5px * var(--fs-scale, 1)); font-weight: 600; color: var(--text);
             line-height: 1.6;
             overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
         }
         .popular-item:hover .popular-title { color: var(--primary); }
         .popular-count {
-            flex: 0 0 auto; font-size: 13px; color: var(--text-faint); font-weight: 600; white-space: nowrap;
+            flex: 0 0 auto; font-size: calc(13px * var(--fs-scale, 1)); color: var(--text-faint); font-weight: 600; white-space: nowrap;
         }
         .popular-more {
             display: block; margin-top: 8px;
-            font-size: 12.5px; font-weight: 600; color: var(--primary); text-decoration: none;
+            font-size: calc(12.5px * var(--fs-scale, 1)); font-weight: 600; color: var(--primary); text-decoration: none;
         }
 
         /* ---- 右カラム：管理者の一言 ---- */
@@ -910,14 +914,14 @@
             border: none;
             border-radius: 0;
             padding: 0;
-            font-size: 14.5px;
+            font-size: calc(14.5px * var(--fs-scale, 1));
             min-height: auto;
             white-space: pre-wrap;
             color: var(--text-muted);
             line-height: 1.8;
         }
 
-        .stat-row { display: flex; gap: 18px; font-size: 12.5px; color: var(--text-muted); margin-bottom: 8px; flex-wrap: wrap; }
+        .stat-row { display: flex; gap: 18px; font-size: calc(12.5px * var(--fs-scale, 1)); color: var(--text-muted); margin-bottom: 8px; flex-wrap: wrap; }
         .stat-row strong { font-weight: 700; }
         canvas.stat-chart {
             width: 100%; height: 110px;
@@ -941,9 +945,9 @@
         .menu-list li:last-child .menu-list-item { border-bottom: none; }
         .menu-list-item:hover { background: var(--bg); }
         .menu-list-text { min-width: 0; flex: 1 1 auto; }
-        .menu-list-title { font-weight: 600; font-size: 15px; line-height: 1.6; }
-        .menu-list-desc { font-size: 14px; color: var(--text-muted); margin-top: 2px; line-height: 1.6; }
-        .menu-list-chevron { flex: 0 0 auto; color: var(--text-faint); font-size: 15px; }
+        .menu-list-title { font-weight: 600; font-size: calc(15px * var(--fs-scale, 1)); line-height: 1.6; }
+        .menu-list-desc { font-size: calc(14px * var(--fs-scale, 1)); color: var(--text-muted); margin-top: 2px; line-height: 1.6; }
+        .menu-list-chevron { flex: 0 0 auto; color: var(--text-faint); font-size: calc(15px * var(--fs-scale, 1)); }
         .menu-list-item-btn {
             width: 100%;
             background: transparent;
@@ -971,7 +975,7 @@
             flex: 0 0 auto;
             width: 44px; height: 44px;
             display: flex; align-items: center; justify-content: center;
-            font-size: 24px;
+            font-size: calc(24px * var(--fs-scale, 1));
             background: var(--primary-soft);
             border-radius: var(--radius-sm);
             text-shadow: none;   /* ダークテーマの文字ハローがアイコン(特に小さい「歩」)に重なって見えるのを防ぐ */
@@ -984,12 +988,12 @@
             clip-path: polygon(50% 0%, 88% 22%, 100% 100%, 0% 100%, 12% 22%);
             display: flex; align-items: center; justify-content: center;
             font-family: 'Hiragino Mincho ProN', 'Yu Mincho', serif;
-            font-weight: 700; font-size: 14px; color: #3b2610;
+            font-weight: 700; font-size: calc(14px * var(--fs-scale, 1)); color: #3b2610;
         }
         .game-card-text { min-width: 0; flex: 1 1 auto; }
-        .game-card-title { font-weight: 700; font-size: 15.5px; color: var(--text); line-height: 1.6; }
-        .game-card-desc { font-size: 14px; color: var(--text-muted); margin-top: 2px; line-height: 1.6; }
-        .game-card-chevron { flex: 0 0 auto; color: var(--text-faint); font-size: 15px; }
+        .game-card-title { font-weight: 700; font-size: calc(15.5px * var(--fs-scale, 1)); color: var(--text); line-height: 1.6; }
+        .game-card-desc { font-size: calc(14px * var(--fs-scale, 1)); color: var(--text-muted); margin-top: 2px; line-height: 1.6; }
+        .game-card-chevron { flex: 0 0 auto; color: var(--text-faint); font-size: calc(15px * var(--fs-scale, 1)); }
 
         /* ---- フッター ---- */
         .site-footer {
@@ -1007,7 +1011,7 @@
         }
         .site-footer-copy {
             color: var(--text-faint);
-            font-size: 12px;
+            font-size: calc(12px * var(--fs-scale, 1));
         }
         .site-footer-copy strong { color: var(--text-muted); font-weight: 700; }
         .site-footer-links {
@@ -1015,14 +1019,14 @@
         }
         .site-footer-links a {
             color: var(--text-muted);
-            font-size: 12px;
+            font-size: calc(12px * var(--fs-scale, 1));
             font-weight: 600;
             text-decoration: none;
         }
         .site-footer-links a:hover { color: var(--primary); text-decoration: underline; text-underline-offset: 3px; }
 
         /* ---- 管理者フォーム ---- */
-        .admin-form-note { font-size: 12.5px; color: var(--text-muted); margin-bottom: 5px; font-weight: 600; }
+        .admin-form-note { font-size: calc(12.5px * var(--fs-scale, 1)); color: var(--text-muted); margin-bottom: 5px; font-weight: 600; }
 
     
         /* ---- タブレット幅（iPad縦横含む：〜1024px） ---- */
@@ -1033,9 +1037,9 @@
             .main-wrap { padding: 18px 22px 40px; }
             .main-col { max-width: 100%; }
             .site-footer { max-width: 100%; }
-            .lobby-title { font-size: 29px; }
+            .lobby-title { font-size: calc(29px * var(--fs-scale, 1)); }
             .glass-panel { padding: 18px 0; }
-            .panel-title { font-size: 16.5px; }
+            .panel-title { font-size: calc(16.5px * var(--fs-scale, 1)); }
         }
 
         @media (max-width: 900px) {
@@ -1070,7 +1074,7 @@
             .sidebar.open { transform: translateX(0); }
 
             .main-wrap { padding: 16px 14px 40px; }
-            .lobby-title { font-size: 23px; }
+            .lobby-title { font-size: calc(23px * var(--fs-scale, 1)); }
             .thread-card { flex-direction: column; align-items: flex-start; }
             .thread-card-side { align-self: flex-end; }
             .thread-toolbar-row { flex-direction: column; align-items: stretch; }
@@ -1096,9 +1100,63 @@
         .toast {
             background: var(--card-bg, #fff); border: 1px solid var(--primary, #2563EB);
             border-left-width: 3px; border-radius: 8px; padding: 10px 14px;
-            font-size: 13px; color: var(--text, #111827); max-width: 280px;
+            font-size: calc(13px * var(--fs-scale, 1)); color: var(--text, #111827); max-width: 280px;
             box-shadow: 0 4px 12px rgba(0,0,0,0.18); cursor: pointer;
         }
+
+
+        /* ---- 右上のユーザーメニュー(アイコンのみ→ホバーで名前・設定・ログアウト) ---- */
+        .user-menu { position: relative; flex: 0 0 auto; }
+        .user-avatar-btn, .user-avatar-btn:hover {
+            width: 36px; height: 36px; padding: 0; border-radius: 50%; overflow: hidden;
+            display: flex; align-items: center; justify-content: center;
+            background: var(--primary-soft); color: var(--primary);
+            border: 1px solid var(--card-border);
+            font-size: calc(15px * var(--fs-scale, 1)); font-weight: 700;
+        }
+        .user-avatar-btn:hover, .user-menu.open .user-avatar-btn { border-color: var(--primary); }
+        .user-avatar-btn img { width: 100%; height: 100%; object-fit: cover; display: block; }
+        /* top:100% で隙間なくつなげ、アイコンからメニューへカーソルを動かしても消えないようにする */
+        .user-dropdown {
+            display: none; position: absolute; right: 0; top: 100%; padding-top: 6px; z-index: 400;
+            min-width: 180px; max-width: calc(100vw - 24px);
+        }
+        .user-menu.open .user-dropdown { display: block; }
+        @media (hover: hover) {
+            .user-menu:hover .user-dropdown, .user-menu:focus-within .user-dropdown { display: block; }
+        }
+        .user-dropdown > * { background: var(--card-bg); border-left: 1px solid var(--card-border); border-right: 1px solid var(--card-border); }
+        .user-dropdown > :first-child { border-top: 1px solid var(--card-border); border-radius: var(--radius-md) var(--radius-md) 0 0; }
+        .user-dropdown > :last-child { border-bottom: 1px solid var(--card-border); border-radius: 0 0 var(--radius-md) var(--radius-md); }
+        .user-dropdown { filter: drop-shadow(0 6px 16px rgba(0, 0, 0, 0.18)); }
+        .user-dropdown-name {
+            padding: 10px 14px; font-weight: 700; font-size: calc(14px * var(--fs-scale, 1));
+            color: var(--text); overflow-wrap: anywhere; border-bottom: 1px solid var(--card-border);
+        }
+        .user-dropdown-item, .user-dropdown-item:hover {
+            display: block; width: 100%; text-align: left; box-sizing: border-box;
+            padding: 10px 14px; border-radius: 0; border-top: none; border-bottom: none;
+            font-size: calc(13.5px * var(--fs-scale, 1)); font-weight: 600; font-family: inherit;
+            color: var(--text); text-decoration: none; cursor: pointer; white-space: nowrap;
+        }
+        .user-dropdown-item { background: var(--card-bg); }
+        .user-dropdown-item:hover { background: var(--primary-soft); color: var(--primary); }
+        .user-dropdown-item.danger { color: var(--red); }
+        .user-dropdown-item.danger:hover { background: rgba(220, 38, 38, 0.10); color: var(--red); }
+
+        /* ---- 設定タブ ---- */
+        .settings-heading { margin: 22px 0 4px; font-size: calc(13px * var(--fs-scale, 1)); font-weight: 700; color: var(--text-faint); letter-spacing: 0.04em; }
+        .settings-heading:first-of-type { margin-top: 8px; }
+        .settings-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 2px; border-bottom: 1px solid var(--card-border); }
+        .settings-label { font-weight: 600; font-size: calc(15px * var(--fs-scale, 1)); }
+        .seg { display: inline-flex; border: 1px solid var(--card-border); border-radius: var(--radius-sm); overflow: hidden; background: var(--card-bg); }
+        .seg-btn { background: transparent; color: var(--text-muted); border: none; border-radius: 0; padding: 7px 16px; font-size: calc(13px * var(--fs-scale, 1)); font-weight: 600; cursor: pointer; white-space: nowrap; }
+        .seg-btn + .seg-btn { border-left: 1px solid var(--card-border); }
+        .seg-btn:hover { background: var(--primary-soft); color: var(--primary); }
+        .seg-btn.active, .seg-btn.active:hover { background: var(--primary); color: #fff; }
+        .settings-preview { margin: 14px 0 4px; padding: 12px 14px; border: 1px solid var(--card-border); border-radius: var(--radius-sm); background: var(--card-bg); font-size: calc(15px * var(--fs-scale, 1)); line-height: 1.7; }
+        .settings-note { margin: 8px 2px 0; font-size: calc(12px * var(--fs-scale, 1)); color: var(--text-faint); }
+        .settings-account-name { font-weight: 700; }
     </style>
 
 <style>
@@ -1163,6 +1221,10 @@
                     <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 4.7 1.2c0 1.6-2.2 1.8-2.2 3.3"/><line x1="12" y1="17" x2="12" y2="17.01"/></svg></span>
                     <span class="nav-label">使い方</span>
                 </button>
+                <button class="side-nav-item" data-tab="settings-tab" onclick="switchTab('settings-tab', this)">
+                    <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg></span>
+                    <span class="nav-label">設定</span>
+                </button>
                 {% if current_member %}
                 <a class="side-nav-item" href="/messages">
                     <span class="nav-icon dm-link" id="dm-link">
@@ -1212,30 +1274,6 @@
                 </a>
             </nav>
             </div>
-            <!-- ============ サイドバー最下部：ユーザーカード ============
-                 ログイン中のみ表示。アイコン＋ユーザー名のカードは .sidebar-scroll の
-                 外側（サイドバーの2段目）に置くことで、メニュー領域をスクロールしても
-                 常に画面下部に固定表示される。カードの横にはログアウト用のアイコンのみを
-                 同じ高さで並べる（大きなボタン・文字は使わない）。
-                 クリックしてもページ遷移はせず、右側メインコンテンツに自分のプロフィールタブを開く。
-                 未ログイン時はこの要素自体を出さない（ログイン導線は右上トップバー）。 -->
-            {% if current_member %}
-            <div class="sidebar-account">
-                <button type="button" class="sidebar-account-card" data-tab="profile-tab" onclick="switchTab('profile-tab', this)" title="マイページを開く">
-                    <span class="sidebar-account-avatar">
-                        {% if current_member.icon_path %}
-                        <img src="{{ current_member.icon_path }}" alt="" loading="lazy">
-                        {% else %}
-                        {{ (current_member.username or '?')[:1] }}
-                        {% endif %}
-                    </span>
-                    <span class="sidebar-account-name">{{ current_member.username }}</span>
-                </button>
-                <a href="{{ url_for('member_logout') }}" class="sidebar-logout-btn" title="ログアウト" aria-label="ログアウト">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-                </a>
-            </div>
-            {% endif %}
         </aside>
 
 
@@ -1261,6 +1299,22 @@
                     {% if not current_member %}
                     <a href="{{ url_for('member_login_form') }}" class="icon-btn">login</a>
                     <a href="{{ url_for('register_form') }}" class="icon-btn-primary">sign up</a>
+                    {% else %}
+                    <!-- ログイン中：アイコンだけ表示。カーソルを合わせる(スマホはタップ)とユーザー名・アカウント設定・ログアウトが出る -->
+                    <div class="user-menu" id="user-menu">
+                        <button type="button" class="user-avatar-btn" id="user-menu-btn" aria-haspopup="menu" aria-expanded="false" aria-label="アカウントメニュー">
+                            {% if current_member.icon_path %}
+                            <img src="{{ current_member.icon_path }}" alt="" loading="lazy">
+                            {% else %}
+                            {{ (current_member.username or '?')[:1] }}
+                            {% endif %}
+                        </button>
+                        <div class="user-dropdown" role="menu">
+                            <div class="user-dropdown-name">{{ current_member.username }}</div>
+                            <button type="button" class="user-dropdown-item" role="menuitem" onclick="switchTab('settings-tab', document.querySelector('.side-nav-item[data-tab=\'settings-tab\']'))">アカウント設定</button>
+                            <a href="{{ url_for('member_logout') }}" class="user-dropdown-item danger" role="menuitem">ログアウト</a>
+                        </div>
+                    </div>
                     {% endif %}
                 </div>
             </div>
@@ -1816,6 +1870,89 @@
                         {% endif %}
                     </div>
 
+                    <!-- 設定タブ：表示(テーマ・文字の大きさ)とアカウント -->
+                    <div id="settings-tab" class="content-section">
+                        <div class="glass-panel">
+                            <h2 class="panel-title" style="margin-top:0;">設定</h2>
+
+                            <h3 class="settings-heading">表示</h3>
+                            <div class="settings-row">
+                                <div class="settings-label">テーマ</div>
+                                <div class="seg" role="group" aria-label="テーマ">
+                                    <button type="button" class="seg-btn" data-theme-choice="light">ライト</button>
+                                    <button type="button" class="seg-btn" data-theme-choice="dark">ダーク</button>
+                                </div>
+                            </div>
+                            <div class="settings-row">
+                                <div class="settings-label">文字の大きさ</div>
+                                <div class="seg" role="group" aria-label="文字の大きさ">
+                                    <button type="button" class="seg-btn" data-font-choice="0.85">小</button>
+                                    <button type="button" class="seg-btn" data-font-choice="1">標準</button>
+                                    <button type="button" class="seg-btn" data-font-choice="1.15">大</button>
+                                    <button type="button" class="seg-btn" data-font-choice="1.3">特大</button>
+                                </div>
+                            </div>
+                            <div class="settings-preview">プレビュー：この大きさで文字が表示されます。The quick brown fox 0123456789</div>
+                            <p class="settings-note">テーマと文字の大きさは、この端末のブラウザに保存されます（スレ画面にも反映されます）。</p>
+
+                            <h3 class="settings-heading">アカウント</h3>
+                            {% if current_member %}
+                            <ul class="menu-list">
+                                <li>
+                                    <button type="button" class="menu-list-item menu-list-item-btn" onclick="switchTab('profile-tab', null)">
+                                        <div class="menu-list-text">
+                                            <div class="menu-list-title">マイページ</div>
+                                            <div class="menu-list-desc">ログイン中：<span class="settings-account-name">{{ current_member.username }}</span></div>
+                                        </div>
+                                        <div class="menu-list-chevron">›</div>
+                                    </button>
+                                </li>
+                                <li>
+                                    <a class="menu-list-item" href="/profile/edit">
+                                        <div class="menu-list-text">
+                                            <div class="menu-list-title">プロフィールを編集</div>
+                                            <div class="menu-list-desc">ユーザー名・自己紹介・アイコンの変更</div>
+                                        </div>
+                                        <div class="menu-list-chevron">›</div>
+                                    </a>
+                                </li>
+                                <li>
+                                    <a class="menu-list-item" href="/forgot_password">
+                                        <div class="menu-list-text">
+                                            <div class="menu-list-title">パスワードを再設定</div>
+                                            <div class="menu-list-desc">登録メールアドレス宛に再設定の案内を送ります</div>
+                                        </div>
+                                        <div class="menu-list-chevron">›</div>
+                                    </a>
+                                </li>
+                                <li>
+                                    <a class="menu-list-item" href="{{ url_for('points_page') }}">
+                                        <div class="menu-list-text">
+                                            <div class="menu-list-title">ポイント履歴</div>
+                                            <div class="menu-list-desc">ポイント残高と獲得・利用履歴を確認</div>
+                                        </div>
+                                        <div class="menu-list-chevron">›</div>
+                                    </a>
+                                </li>
+                                <li>
+                                    <a class="menu-list-item" href="{{ url_for('member_logout') }}">
+                                        <div class="menu-list-text">
+                                            <div class="menu-list-title">ログアウト</div>
+                                        </div>
+                                        <div class="menu-list-chevron">›</div>
+                                    </a>
+                                </li>
+                            </ul>
+                            {% else %}
+                            <p style="margin:8px 0;">ログインするとアカウントの設定ができます。</p>
+                            <div style="display:flex; gap:8px; margin-top:8px;">
+                                <a href="{{ url_for('member_login_form') }}" class="icon-btn">login</a>
+                                <a href="{{ url_for('register_form') }}" class="icon-btn-primary">sign up</a>
+                            </div>
+                            {% endif %}
+                        </div>
+                    </div>
+
                     <!-- 3. 「その他」タブ -->
                     <div id="other-tab" class="content-section">
                         <div class="glass-panel">
@@ -2050,27 +2187,71 @@
         connect();
     })();
 
-    // ---- ライト/ダークモード切り替え（デフォルトはライト） ----
+
+    // ---- 右上ユーザーメニュー: タップ/クリックで開閉(PCはホバーでも開く) ----
     (function() {
-        const btn = document.getElementById('theme-toggle-btn');
-        function applyLabel() {
-            const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
-            if (btn) btn.textContent = isDark ? 'ライト表示' : 'ダーク表示';
+        var menu = document.getElementById('user-menu');
+        var btn = document.getElementById('user-menu-btn');
+        if (!menu || !btn) return;
+        function setOpen(on) { menu.classList.toggle('open', on); btn.setAttribute('aria-expanded', on ? 'true' : 'false'); }
+        btn.addEventListener('click', function(e) { e.stopPropagation(); setOpen(!menu.classList.contains('open')); });
+        document.addEventListener('click', function(e) { if (!menu.contains(e.target)) setOpen(false); });
+        menu.querySelectorAll('.user-dropdown-item').forEach(function(el) {
+            el.addEventListener('click', function() { setOpen(false); if (document.activeElement) document.activeElement.blur(); });
+        });
+        document.addEventListener('keydown', function(e) { if (e.key === 'Escape') setOpen(false); });
+    })();
+
+    // ---- 表示設定（テーマ・文字の大きさ）。トップバーのボタンと「設定」タブで共有（デフォルトはライト・標準） ----
+    (function() {
+        var root = document.documentElement;
+        function isDark() { return root.getAttribute('data-theme') === 'dark'; }
+        function currentScale() {
+            var v = parseFloat(root.style.getPropertyValue('--fs-scale'));
+            return (v >= 0.7 && v <= 1.6) ? v : 1;
         }
-        applyLabel();
-        if (btn) {
-            btn.addEventListener('click', () => {
-                const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
-                if (isDark) {
-                    document.documentElement.removeAttribute('data-theme');
-                    localStorage.setItem('talk_ch_theme', 'light');
-                } else {
-                    document.documentElement.setAttribute('data-theme', 'dark');
-                    localStorage.setItem('talk_ch_theme', 'dark');
-                }
-                applyLabel();
+        function mark(btn, on) {
+            btn.classList.toggle('active', on);
+            btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        }
+        function refresh() {
+            var dark = isDark();
+            var tbtn = document.getElementById('theme-toggle-btn');
+            if (tbtn) tbtn.textContent = dark ? 'ライト表示' : 'ダーク表示';
+            document.querySelectorAll('[data-theme-choice]').forEach(function(b) {
+                mark(b, (b.getAttribute('data-theme-choice') === 'dark') === dark);
+            });
+            var sc = currentScale();
+            document.querySelectorAll('[data-font-choice]').forEach(function(b) {
+                mark(b, Math.abs(parseFloat(b.getAttribute('data-font-choice')) - sc) < 0.001);
             });
         }
+        function setTheme(t) {
+            if (t === 'dark') root.setAttribute('data-theme', 'dark');
+            else root.removeAttribute('data-theme');
+            try { localStorage.setItem('talk_ch_theme', t === 'dark' ? 'dark' : 'light'); } catch (e) {}
+            refresh();
+        }
+        function setScale(v) {
+            root.style.setProperty('--fs-scale', String(v));
+            try { localStorage.setItem('talk_ch_font_scale', String(v)); } catch (e) {}
+            refresh();
+        }
+        var tbtn = document.getElementById('theme-toggle-btn');
+        if (tbtn) tbtn.addEventListener('click', function() { setTheme(isDark() ? 'light' : 'dark'); });
+        document.addEventListener('click', function(e) {
+            var t = e.target.closest('[data-theme-choice]');
+            if (t) { setTheme(t.getAttribute('data-theme-choice')); return; }
+            var f = e.target.closest('[data-font-choice]');
+            if (f) { setScale(parseFloat(f.getAttribute('data-font-choice'))); }
+        });
+        // /?tab=settings で設定タブを直接開けるようにする
+        window.addEventListener('load', function() {
+            if (new URLSearchParams(window.location.search).get('tab') !== 'settings') return;
+            var b = document.querySelector('.side-nav-item[data-tab="settings-tab"]');
+            if (b && typeof switchTab === 'function') switchTab('settings-tab', b);
+        });
+        refresh();
     })();
 
     async function pollLobbyActiveCount() {
