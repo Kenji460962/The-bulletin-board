@@ -1739,6 +1739,12 @@
                 menu.appendChild(item('このユーザーをBAN', { danger: true, onclick: function () {
                     if (confirm('このユーザーをBANしますか？')) postForm('/ban_user/' + tid + '/' + id);
                 } }));
+                menu.appendChild(item('サイレントBAN', { danger: true, onclick: function () {
+                    if (confirm('サイレントBANしますか？(本人には通知されず、書き込みは保存されません)')) postForm('/shadow_ban/' + tid + '/' + id);
+                } }));
+                menu.appendChild(item('サイレントBAN解除', { onclick: function () {
+                    if (confirm('サイレントBANを解除しますか？')) postForm('/shadow_unban/' + tid + '/' + id);
+                } }));
             } else {
                 var url = btn.getAttribute('data-delete-url');
                 menu.appendChild(item('スレッドを削除', { danger: true, onclick: function () {
