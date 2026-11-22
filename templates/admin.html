@@ -32,6 +32,11 @@
         border-radius: 8px; background: var(--panel-bg); color: var(--text-muted); cursor: pointer;
     }
     .view-tab.active { background: var(--accent-color); border-color: var(--accent-color); color: #0f172a; }
+    .view-link {
+        padding: 9px 18px; font-size: 13.5px; font-weight: 700; border: 1px solid var(--border-color);
+        border-radius: 8px; background: var(--panel-bg); color: var(--text-muted); text-decoration: none; display: inline-block;
+    }
+    .view-link:hover { color: var(--text-main); border-color: var(--accent-color); }
     .view-panel { display: none; }
     .view-panel.active { display: block; }
 
@@ -116,6 +121,7 @@
     <div class="view-tabs">
         <button type="button" class="view-tab active" data-view="reports-view">🚩 通報管理（未対応 {{ open_count }} 件）</button>
         <button type="button" class="view-tab" data-view="analytics-view">📊 アクセス解析</button>
+        {% if is_admin %}<a class="view-link" href="/admin/db">🗄️ データベース</a>{% endif %}
     </div>
 
     <!-- ============ 通報管理 ============ -->
