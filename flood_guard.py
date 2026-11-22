@@ -18,6 +18,7 @@ IPは「1人」として数えない(Webプロキシ・学校・モバイル回�
   ・サイト全体の投稿量が危険な水準(30秒に45件超)になったら「攻撃モード」。このとき確認を求められるのは「常連でない端末」だけ。常連・会員は影響なし
   ・同じIPから使い捨てcookieで大量の新規端末が投稿してくる(cookie作り直し対策)。確認済みの端末は巻き込まない
   ・ハニーポット欄(人間には見えない欄に入力がある)、ページ表示から1秒未満での送信
+  ・入力速度(文字数 ÷ 前の投稿またはページ表示からの経過時間)が人間にはありえない速さ。常連でない端末だけ対象
   ・WebSocketの同時接続数(端末ごと・IPごと)
 
 app.py からの使い方は同梱の PATCH_NOTES.md を参照。
@@ -75,6 +76,10 @@ LOOP_MIN_LEN, LOOP_UNIT_MIN, LOOP_UNIT_MAX, LOOP_COVER, LOOP_MIN_DISTINCT = 80, 
 GIB_SHORT_RUN, GIB_SHORT_SYMBOL_RATIO, GIB_SHORT_SWITCH_RATIO, GIB_SHORT_MIN_DISTINCT = 30, 0.25, 0.70, 20
                                            # 第2段階: 30〜59文字の短めのランダム列。短い分、判定は厳しめ(記号25%以上・切り替わり70%以上)
 NEW_DEVICE_LIMITS = ((60.0, 8), (600.0, 30))   # 「常連でも確認済みでもない端末」の投稿枠(1分8回・10分30回)。cookieなしの匿名枠と同じ。内容に関係なく連投を絞る
+LOREM_MIN_WORDS, LOREM_RATIO = 8, 0.60    # Lorem ipsum(ダミーのラテン語文)をシャッフルして貼るBot: 英単語が8語以上あり、その6割以上がLorem ipsumの語彙なら対象
+TYPING_MIN_CHARS, TYPING_MAX_CPS = 80, 15    # 入力速度チェック: 空白を除いて80文字以上の投稿が、毎秒15文字を超える速さで来たら「人間では無理」とみなす(例: 200文字を3秒後に投稿=毎秒66文字)
+MOJI_CHARS, MOJI_MIN_COUNT, MOJI_RATIO = '縺繧繝縲', 8, 0.05    # 文字化け(UTF-8をShift_JISで読んだ「縺ｧ縺ｨ…」)。「縺」「繧」「繝」「縲」は普通の文章にほぼ出ない。8個以上かつ5%以上で対象
+PERIOD_MIN_LEN, PERIOD_REPEATS = 100, 2.5    # 全体が同じ塊の周期的なくり返し(塊の長さは問わない)。100文字以上で、2.5周以上くり返していれば対象
 GIB_STRIKE_WEIGHT = 3                      # 1回で違反3回分(すぐ「確認」の対象になる)
 GIB_ATTACK_COUNT, GIB_ATTACK_WINDOW = 5, 60.0   # サイト全体で1分に5回見つかったら、攻撃モードに入る(新規端末にTurnstile)
 # --- 違反の積み上げ ---
@@ -298,24 +303,100 @@ def _is_random_script(text: str) -> bool:
     return len(set(t)) / len(t) >= RAND_DISTINCT_RATIO
 
 
+_LOREM_WORDS = frozenset("""lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna
+aliqua enim ad minim veniam quis nostrud exercitation ullamco laboris nisi aliquip ex ea commodo consequat duis aute irure in
+reprehenderit voluptate velit esse cillum eu fugiat nulla pariatur excepteur sint occaecat cupidatat non proident sunt culpa qui
+officia deserunt mollit anim id est laborum""".split())
+_WORD_RE = re.compile(r'[A-Za-z]+')
+
+
+def _is_lorem(text: str) -> bool:
+    """Lorem ipsum(ダミー文)の語彙だけでできた英文か。語順や語尾をシャッフルされても、語彙は同じなので見分けられる。
+    普通の英文は「in」「sit」「do」などが少し混ざる程度(1〜2割)なので当たらない。"""
+    t = _URL_RE.sub(' ', html.unescape(text or ''))
+    ws = [w.lower() for w in _WORD_RE.findall(t)]
+    if len(ws) < LOREM_MIN_WORDS:
+        return False
+    hit = sum(1 for w in ws if w in _LOREM_WORDS)
+    return hit / len(ws) >= LOREM_RATIO
+
+
 _LOOP_RE = re.compile(r'(.{%d,%d}?)\1{4,}' % (LOOP_UNIT_MIN, LOOP_UNIT_MAX))
 
 
+_TAIL_RE = re.compile(r'[^\w\s]\s*[A-Za-z0-9]{4,10}\s*$')    # Botが末尾に付ける「絵文字+ランダムな短い文字列」(同文判定よけ)
+
+
+def _smallest_period(t: str) -> int:
+    """文字列 t の最小周期(KMP法のO(n))。最後が途中で切れていてもよい。周期がなければ len(t) を返す。"""
+    n = len(t)
+    pi = [0] * n
+    k = 0
+    for i in range(1, n):
+        while k and t[i] != t[k]:
+            k = pi[k - 1]
+        if t[i] == t[k]:
+            k += 1
+        pi[i] = k
+    return n - pi[-1] if n else 0
+
+
 def _is_looping(text: str) -> bool:
-    """同じ塊(4〜80文字)を5回以上つなげた列が、文面の大半を占めているか。
-    例: 「べぱずどむぴぎゆ…」を何十回も貼る。「wwww」「草草草」のような1〜3種類の文字の連打は対象外。"""
+    """同じ塊のくり返しが文面の大半を占めているか。2通りで見る。
+      ① 4〜80文字の塊が5回以上つながった部分が、文面の6割以上(塊に4種類以上の文字)
+      ② 文面全体が、長さを問わない1つの塊の周期的なくり返し(100文字以上・2.5周以上)。塊が長くても、末尾に付く「絵文字+短い文字列」があっても見つける
+    「wwww」「草草草」のような1〜3種類の文字の連打は対象外。"""
     t = _URL_RE.sub('', html.unescape(text or ''))
     t = re.sub(r'>>\d+', '', t)
-    t = ''.join(t.split())[:300]
+    t = _TAIL_RE.sub('', t.rstrip())
+    t = ''.join(t.split())[:600]
+    # ② 周期
+    if len(t) >= PERIOD_MIN_LEN:
+        for body in (t, t[:-10]):           # 末尾の端数が残っていても通り抜けないよう、少し削った版でも見る
+            if len(body) < PERIOD_MIN_LEN:
+                continue
+            per = _smallest_period(body)
+            if per >= LOOP_UNIT_MIN and len(body) / per >= PERIOD_REPEATS and len(set(body[:per])) >= LOOP_MIN_DISTINCT:
+                return True
+    # ① 部分的なくり返し
+    t = t[:300]
     if len(t) < LOOP_MIN_LEN:
         return False
     covered = sum(len(m.group(0)) for m in _LOOP_RE.finditer(t) if len(set(m.group(1))) >= LOOP_MIN_DISTINCT)
     return covered / len(t) >= LOOP_COVER
 
 
+def _is_mojibake(text: str) -> bool:
+    """文字化け(「縺ｧ縺ｨ縺…」)の文面か。UTF-8のひらがな・カタカナをShift_JISで読むと「縺」「繧」「繝」「縲」だらけになる。"""
+    t = ''.join(html.unescape(text or '').split())
+    if not t:
+        return False
+    n = sum(1 for c in t if c in MOJI_CHARS)
+    return n >= MOJI_MIN_COUNT and n / len(t) >= MOJI_RATIO
+
+
 def _is_gibberish(text: str) -> bool:
-    """意味のないランダム文字列(ボットの連投)か。記号まじりのASCII列、ハングル/漢字/仮名のランダム列、同じ塊のくり返し。"""
-    return _is_ascii_noise(text) or _is_random_script(text) or _is_looping(text)
+    """意味のないランダム文字列(ボットの連投)か。記号まじりのASCII列、ハングル/漢字/仮名のランダム列、同じ塊のくり返し、Lorem ipsum、文字化け。"""
+    return _is_ascii_noise(text) or _is_random_script(text) or _is_looping(text) or _is_lorem(text) or _is_mojibake(text)
+
+
+def _too_fast_for_human(content, keys, age, now) -> bool:
+    """文字数 ÷ 経過時間 が速すぎるか。経過時間は「ページ表示から」と「同じ端末の前回の投稿から」の短いほう。
+    どちらも分からない(初めての投稿でフォームトークンなし)ときは判定しない。内容は見ないので、文面を毎回変えるBotにも効く。
+    貼り付けでも引っかかりうるので、ここでは「1回確認」の理由にするだけで、いきなり止めない。"""
+    n = len(''.join(html.unescape(content or '').split()))
+    if n < TYPING_MIN_CHARS:
+        return False
+    gaps = []
+    if age is not None:
+        gaps.append(age)
+    for k in keys:
+        dq = _posts.get(k)
+        if dq:
+            gaps.append(now - dq[-1])
+    if not gaps:
+        return False
+    return n / max(min(gaps), 1.0) > TYPING_MAX_CPS
 
 
 def attack_mode(now=None) -> bool:
@@ -491,6 +572,9 @@ async def check_post(ip, token, dev, content, thread_id=0, *, is_member=False,
                 reasons.append('campaign')
 
     # --- 確認が必要か ---
+    if not trusted and not verified and _too_fast_for_human(content, keys, age, now):
+        reasons.append('typing')
+        _strike(keys, now)
     if _strike_count(keys, now) >= STRIKES_FOR_CHALLENGE:
         reasons.append('strikes')
     if _is_robotic(keys, now):
