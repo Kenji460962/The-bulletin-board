@@ -994,6 +994,24 @@ casino_service.init(_get_db_conn, _db_lock)
 casino_games.register_all(casino_service)
 # ==================
 
+# === 管理画面: DB閲覧・編集(admin専用 / admin_db.py) ===
+import admin_db
+
+
+async def _admin_db_verify_pw(request: Request, password: str) -> bool:
+    """DB画面で書き換える前に、ログイン中の admin 本人のパスワードを確認する。
+    (セッションの role だけでなく、DB上でも今 admin であることを確認する)"""
+    uid = request.session.get('staff_id')
+    if not uid or not password:
+        return False
+    res = await execute_query("SELECT password_hash FROM users WHERE id = ? AND role = 'admin'", [uid])
+    return bool(res) and bool(await pw_check(res[0]['password_hash'], password))
+
+
+admin_db.init(_get_db_conn, _db_lock, lambda r: get_client_ip(r), _admin_db_verify_pw)
+app.include_router(admin_db.router)
+# ======================================================
+
 
 async def execute_query(sql, params=None):
     """ローカル SQLite(aiosqlite)へ非同期で問い合わせる。
@@ -6531,6 +6549,7 @@ async def admin_dashboard(request: Request):
         'reports': reports,
         'status': status,
         'open_count': open_count_res[0]['cnt'] if open_count_res else 0,
+        'is_admin': request.session.get('staff_role') == 'admin',
         'trend': trend,
         'summary': summary,
         'popular_threads': popular_threads,
