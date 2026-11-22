@@ -3,7 +3,7 @@
 守っていること:
 - adminだけが使える。さらに「書き換え」では、その場で自分のパスワードの再入力を求める
   (セッションが盗まれたり偽造されても、パスワードを知らなければ書き換えられない)。
-- 自由なSQL入力欄は無い。行の追加・削除も無い(値の書き換えだけ)。
+- 自由なSQL入力欄は無い。行の追加も無い。行の削除は「一覧で選んだ行」か「絞り込み結果」だけ(下記)。
 - パスワード・トークン・メール等に当たる列は、表示も編集もしない。
 - 権限に関わる列(role 等)は編集できない。DM・グループ発言・メール認証のテーブルは見えない。
 - 履歴・金銭まわりのテーブルは「閲覧のみ」。
@@ -11,9 +11,18 @@
 - 書き換えは1行ずつ、変更した列だけ。変更前→後を admin_audit_log に残す。
 - CSRFトークン、CSP、クリックジャッキング対策。
 - 1ページ51件までしか読まない(DB接続が1本なので、重い検索でサイト全体が止まるのを防ぐ)。
-- 環境変数 ADMIN_DB_READONLY=1 で、編集だけを一括で無効にできる。
+- 環境変数 ADMIN_DB_READONLY=1 で、編集と削除を一括で無効にできる。
+
+行の削除(まとめて削除):
+- 一覧のチェックボックスで選んだ行(最大200件)、または絞り込み結果すべて(最大1000件)を削除できる。
+- 必ず確認画面(対象の一覧つき)を挟み、そのうえで自分のパスワードを再入力する。CSRFトークンも必須。
+- 閲覧のみのテーブル・複合主キーのテーブル・DELETE_BLOCKED_TABLES のテーブルは削除できない。
+- 1回の削除は1トランザクション。件数が合わなければ全部取り消す。
+- 削除した行の中身(伏せ列は除く)を admin_delete_log に残す。
+- 環境変数 ADMIN_DB_DELETE=0 で、削除だけを無効にできる。ADMIN_DB_DELETE_BLOCK=表1,表2 で削除禁止の表を足せる。
 """
 import html
+import json
 import math
 import os
 import re
@@ -39,13 +48,19 @@ LOCKED_COL_RE = re.compile(r"^(role|staff_role|is_admin|is_staff|is_mod|is_moder
 PRIVATE_TABLES = {"dm_messages", "dm_conversations", "group_messages", "email_tokens"}
 READONLY_TABLES = {
     "point_history", "casino_bets", "casino_sessions", "adem_conversions",
-    "market_purchases", "page_views", "active_users", "admin_audit_log",
+    "market_purchases", "page_views", "active_users", "admin_audit_log", "admin_delete_log",
 }
+DELETE_BLOCKED_TABLES = {"members", "users", "accounts", "staff", "staffs", "staff_accounts"}   # 削除禁止(アカウント本体など)
+MAX_DELETE_SELECTED, MAX_DELETE_FILTER, PREVIEW_ROWS = 200, 1000, 20
 MONEY_COL_RE = re.compile(r"point|balance|coin|chip|money|bank", re.I)
 AUDIT_DDL = """CREATE TABLE IF NOT EXISTS admin_audit_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts TEXT NOT NULL, staff_name TEXT, member_id TEXT, ip TEXT,
     tbl TEXT NOT NULL, pk TEXT NOT NULL, col TEXT NOT NULL, old_value TEXT, new_value TEXT)"""
+DELETE_LOG_DDL = """CREATE TABLE IF NOT EXISTS admin_delete_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL, staff_name TEXT, member_id TEXT, ip TEXT,
+    tbl TEXT NOT NULL, pk TEXT NOT NULL, row_json TEXT)"""
 
 
 def init(get_conn, lock, client_ip, verify_pw):
@@ -65,6 +80,15 @@ def _is_admin(request: Request) -> bool:
 
 def _edit_enabled() -> bool:
     return os.environ.get("ADMIN_DB_READONLY", "0") != "1"
+
+
+def _delete_enabled() -> bool:
+    return _edit_enabled() and os.environ.get("ADMIN_DB_DELETE", "1") != "0"
+
+
+def _delete_blocked() -> set:
+    extra = {x.strip() for x in os.environ.get("ADMIN_DB_DELETE_BLOCK", "").split(",") if x.strip()}
+    return DELETE_BLOCKED_TABLES | extra
 
 
 def _csrf(request: Request) -> str:
@@ -94,6 +118,7 @@ textarea,input[type=text],input[type=password]{width:100%;box-sizing:border-box;
 textarea{min-height:2.6em} .dis{background:#eef0f3;color:#6b7280}
 button{padding:9px 18px;border:0;border-radius:6px;background:#0b63c5;color:#fff;font:inherit;cursor:pointer;margin-top:14px}
 form.s input[type=text]{width:auto} .pg{margin-top:10px}
+button.del{background:#c62828} button.sub{background:#6b7280} td.c,th.c{width:1%;text-align:center}
 """
 SEC_HEADERS = {
     "Cache-Control": "no-store", "X-Robots-Tag": "noindex", "Referrer-Policy": "no-referrer",
@@ -220,10 +245,14 @@ async def db_rows(request: Request, table: str):
     has_more = len(rows) > PAGE_SIZE
     rows = rows[:PAGE_SIZE]
     editable = _edit_enabled() and table not in READONLY_TABLES and pk is not None and not _hidden(pk)
-    head = "".join(f"<th>{_e(n)}</th>" for n in shown) + ("<th></th>" if editable else "")
+    deletable = (_delete_enabled() and table not in READONLY_TABLES and table not in _delete_blocked()
+                 and pk is not None and used is not None and used == pgk)
+    head = ("<th class='c'><input type='checkbox' id='all' title='このページを全選択'></th>" if deletable else "") \
+        + "".join(f"<th>{_e(n)}</th>" for n in shown) + ("<th></th>" if editable else "")
     body = ""
     for r in rows:
-        tds = "".join(_cell(r[i]) for i in range(len(shown)))
+        tds = (f"<td class='c'><input type='checkbox' class='sel' name='pk' value='{_e(r['__pk'])}'></td>" if deletable else "")
+        tds += "".join(_cell(r[i]) for i in range(len(shown)))
         if editable and used == pk:
             tds += f"<td><a href='/admin/db/{quote(table)}/edit?pk={quote(str(r['__pk']))}'>編集</a></td>"
         elif editable:
@@ -241,7 +270,20 @@ async def db_rows(request: Request, table: str):
             q += f"&col={quote(fcol)}&val={quote(fval)}"
         nxt = f"<div class='pg'><a href='/admin/db/{quote(table)}?{q}'>次の{PAGE_SIZE}件 →</a></div>"
     tag = "<span class='tag ro'>閲覧のみ</span>" if not editable else "<span class='tag'>編集可</span>"
-    return _page(table, f"<h1>{_e(table)}{tag}</h1>{mnote}{search}<div class='wrap' style='margin-top:10px'><table><tr>{head}</tr>{body}</table></div>{nxt}")
+    done = qp.get("deleted", "")
+    dnote = f"<div class='ok'>{_e(done)}件削除しました。</div>" if done.isdigit() else ""
+    table_html = f"<div class='wrap' style='margin-top:10px'><table><tr>{head}</tr>{body}</table></div>"
+    if deletable:
+        filt = bool(fcol and fval != "" and fcol in shown)
+        hidden_f = (f"<input type='hidden' name='col' value='{_e(fcol)}'><input type='hidden' name='val' value='{_e(fval)}'>" if filt else "")
+        btns = ("<div class='pg'><button class='del' name='mode' value='selected'>選択した行を削除…</button>"
+                + (f" <button class='del' name='mode' value='filter'>絞り込み結果をすべて削除…</button>" if filt else "") + "</div>")
+        js = ("<script>var a=document.getElementById('all');if(a)a.addEventListener('change',function(){"
+              "document.querySelectorAll('.sel').forEach(function(c){c.checked=a.checked;});});</script>")
+        table_html = (f"<form method='post' action='/admin/db/{quote(table)}/delete'>"
+                      f"<input type='hidden' name='csrf' value='{_e(_csrf(request))}'><input type='hidden' name='step' value='preview'>"
+                      f"{hidden_f}{table_html}{btns}</form>{js}")
+    return _page(table, f"<h1>{_e(table)}{tag}</h1>{dnote}{mnote}{search}{table_html}{nxt}")
 
 
 # ---------------- 編集 ----------------
@@ -448,3 +490,151 @@ async def db_edit_apply(request: Request, table: str):
             cols, row = await _load(conn, table, pk, pkval)
             return _page(f"{table} 編集", _form(table, cols, row, pk, request, error=f"保存に失敗しました(何も変更していません): {ex}"), 400)
     return HTMLResponse(status_code=303, headers={**SEC_HEADERS, "Location": f"/admin/db/{quote(table)}/edit?pk={quote(pkval)}&saved=1"})
+
+
+# ---------------- まとめて削除 ----------------
+async def _delete_ctx(conn, table):
+    """削除できるテーブルか調べて (cols, shown, dk) を返す。dk = 行を特定する列(伏せ列の主キーのときは rowid)。"""
+    if table not in await _tables(conn) or table in READONLY_TABLES or table in _delete_blocked() or not _delete_enabled():
+        return None, _page("削除できません", "<p>このテーブルは削除できません。</p>", 403)
+    cols = await _columns(conn, table)
+    pk = _pk_of(cols)
+    if pk is None:
+        return None, _page("削除できません", "<p>主キーが複合のテーブルは削除できません。</p>", 403)
+    shown = [c["name"] for c in cols if not _hidden(c["name"])]
+    return (cols, shown, pk if not _hidden(pk) else "rowid"), None
+
+
+async def _fetch_by_keys(conn, table, shown, dk, keys):
+    """keys の行を (表示列..., 行の鍵) のタプルで返す。"""
+    sel = ", ".join(_q(n) for n in shown) if shown else "1"
+    out = []
+    for i in range(0, len(keys), 200):
+        ch = keys[i:i + 200]
+        cur = await conn.execute(
+            f"SELECT {sel}, {_q(dk)} AS __pk FROM {_q(table)} WHERE {_q(dk)} IN ({','.join('?' * len(ch))})", ch)
+        try:
+            out += [tuple(r) for r in await cur.fetchall()]
+        finally:
+            await cur.close()
+    return out
+
+
+async def _filter_keys(conn, table, dk, fcol, fval, limit):
+    cur = await conn.execute(f"SELECT {_q(dk)} FROM {_q(table)} WHERE {_q(fcol)} = ? LIMIT {int(limit) + 1}", [fval])
+    try:
+        return [r[0] for r in await cur.fetchall()]
+    finally:
+        await cur.close()
+
+
+def _delete_err(table, msg, status=400):
+    return _page("削除できません", f"<h1>削除できません</h1><div class='err'>{_e(msg)}</div><a href='/admin/db/{quote(table)}'>戻る</a>", status)
+
+
+def _delete_preview(table, shown, sample, total, mode, keys, fcol, fval, request):
+    head = "".join(f"<th>{_e(n)}</th>" for n in shown)
+    body = "".join("<tr>" + "".join(_cell(v) for v in r[:-1]) + "</tr>" for r in sample)
+    more = f"<p>ほか {total - len(sample)} 件(一覧は先頭{PREVIEW_ROWS}件のみ表示)</p>" if total > len(sample) else ""
+    if mode == "filter":
+        count = f"{total}件" if total <= MAX_DELETE_FILTER else f"{MAX_DELETE_FILTER}件超"
+        target = f"<code>{_e(fcol)}</code> が <code>{_e(fval)}</code> の行すべて"
+        hidden = (f"<input type='hidden' name='col' value='{_e(fcol)}'><input type='hidden' name='val' value='{_e(fval)}'>"
+                  f"<input type='hidden' name='expect' value='{total}'>")
+    else:
+        count, target = f"{total}件", "選択した行"
+        hidden = "".join(f"<input type='hidden' name='pk' value='{_e(k)}'>" for k in keys)
+    return _page(f"{table} 削除の確認", (
+        f"<h1>{_e(table)} から {_e(count)} 削除します</h1>"
+        f"<div class='warn'>対象: {target}。<b>削除した行は元に戻せません。</b>(伏せ列を除く中身は削除記録に残ります)</div>"
+        f"<div class='wrap'><table><tr>{head}</tr>{body}</table></div>{more}"
+        f"<form method='post' action='/admin/db/{quote(table)}/delete' autocomplete='off'>"
+        f"<input type='hidden' name='csrf' value='{_e(_csrf(request))}'><input type='hidden' name='step' value='do'>"
+        f"<input type='hidden' name='mode' value='{_e(mode)}'>{hidden}"
+        f"<label>あなたのパスワード <small>(削除の確認)</small></label>"
+        f"<input type='password' name='admin_pw' autocomplete='current-password' required>"
+        f"<button class='del'>{_e(count)} 削除する</button> <a href='/admin/db/{quote(table)}'>やめる</a></form>"))
+
+
+@router.post("/admin/db/{table}/delete")
+async def db_delete(request: Request, table: str):
+    if not _is_admin(request):
+        return _deny(request)
+    form = await request.form()
+    sent = str(form.get("csrf", ""))
+    if not secrets.compare_digest(sent, request.session.get("admin_db_csrf", "") or "x"):
+        return _page("エラー", "<div class='err'>セッションが切れたか、不正な送信です。画面を開き直してください。</div>", 403)
+    mode = "filter" if str(form.get("mode", "")) == "filter" else "selected"
+    step = "do" if str(form.get("step", "")) == "do" else "preview"
+
+    if step == "do":                       # パスワード再入力(総当たり対策つき。書き換えと同じ仕組み)
+        key, now = _throttle_key(request), time.time()
+        recent = [t for t in _fails.get(key, []) if now - t < FAIL_WINDOW]
+        _fails[key] = recent
+        if len(recent) >= MAX_FAILS:
+            return _page("しばらくお待ちください", "<div class='err'>パスワードの入力に何度も失敗しました。10分ほどあけてからやり直してください。</div>", 429)
+        if not await _verify_pw(request, str(form.get("admin_pw", ""))):
+            _fails[key] = recent + [now]
+            return _page("パスワードが違います", "<div class='err'>パスワードが違うため、何も削除していません。戻ってやり直してください。</div>", 403)
+        _fails.pop(key, None)
+
+    conn = await _get_conn()
+    async with _lock:
+        ctx, err = await _delete_ctx(conn, table)
+        if err:
+            return err
+        _, shown, dk = ctx
+        fcol = fval = ""
+        if mode == "filter":
+            fcol, fval = str(form.get("col", "")), str(form.get("val", ""))
+            if fcol not in shown or fval == "":
+                return _delete_err(table, "絞り込み条件が正しくありません。")
+            keys = await _filter_keys(conn, table, dk, fcol, fval, MAX_DELETE_FILTER)
+            if len(keys) > MAX_DELETE_FILTER:
+                return _delete_err(table, f"対象が{MAX_DELETE_FILTER}件を超えています。条件を絞るか、数回に分けてください。")
+            if step == "do" and str(len(keys)) != str(form.get("expect", "")):
+                return _delete_err(table, "確認画面のあとに対象の件数が変わりました。何も削除していません。もう一度、確認からやり直してください。", 409)
+        else:
+            keys = list(dict.fromkeys(str(x) for x in form.getlist("pk")))
+            if not keys:
+                return _delete_err(table, "行が選択されていません。")
+            if len(keys) > MAX_DELETE_SELECTED:
+                return _delete_err(table, f"一度に削除できるのは{MAX_DELETE_SELECTED}件までです。")
+        if not keys:
+            return _delete_err(table, "対象の行がありません。")
+
+        if step != "do":
+            sample = await _fetch_by_keys(conn, table, shown, dk, keys[:PREVIEW_ROWS])
+            if not sample:
+                return _delete_err(table, "対象の行が見つかりません(すでに削除されています)。", 404)
+            return _delete_preview(table, shown, sample, len(keys), mode, keys, fcol, fval, request)
+
+        found = await _fetch_by_keys(conn, table, shown, dk, keys)
+        if not found:
+            return _delete_err(table, "対象の行が見つかりません(すでに削除されています)。", 404)
+        try:
+            await conn.execute(DELETE_LOG_DDL)
+            ts = time.strftime("%Y-%m-%d %H:%M:%S")
+            who = (request.session.get("staff_name") or "", str(request.session.get("member_id") or ""), str(_client_ip(request)))
+            for r in found:
+                snap = {n: (f"<BLOB {len(v)}B>" if isinstance(v, (bytes, bytearray)) else v) for n, v in zip(shown, r[:-1])}
+                await conn.execute(
+                    "INSERT INTO admin_delete_log (ts, staff_name, member_id, ip, tbl, pk, row_json) VALUES (?,?,?,?,?,?,?)",
+                    [ts, *who, table, str(r[-1]), json.dumps(snap, ensure_ascii=False, default=str)])
+            pks, total = [r[-1] for r in found], 0
+            for i in range(0, len(pks), 200):
+                ch = pks[i:i + 200]
+                cur = await conn.execute(f"DELETE FROM {_q(table)} WHERE {_q(dk)} IN ({','.join('?' * len(ch))})", ch)
+                total += cur.rowcount
+                await cur.close()
+            if total != len(found):
+                await conn.rollback()
+                return _delete_err(table, "削除された件数が対象と一致しなかったため中止しました。何も削除していません。", 409)
+            await conn.commit()
+        except Exception as ex:
+            try:
+                await conn.rollback()
+            except Exception:
+                pass
+            return _delete_err(table, f"削除に失敗しました(何も削除していません): {ex}", 400)
+    return HTMLResponse(status_code=303, headers={**SEC_HEADERS, "Location": f"/admin/db/{quote(table)}?deleted={total}"})
