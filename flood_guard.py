@@ -18,6 +18,7 @@ IPは「1人」として数えない(Webプロキシ・学校・モバイル回�
   ・サイト全体の投稿量が危険な水準(30秒に45件超)になったら「攻撃モード」。このとき確認を求められるのは「常連でない端末」だけ。常連・会員は影響なし
   ・同じIPから使い捨てcookieで大量の新規端末が投稿してくる(cookie作り直し対策)。確認済みの端末は巻き込まない
   ・ハニーポット欄(人間には見えない欄に入力がある)、ページ表示から1秒未満での送信
+  ・悪質な端末(意味不明な文字列・ミュート・バン)が出たIPは30分「要注意」。IDを作り直して戻ってきても、そのIPの常連でない端末は同じ枠(IP全体で共有)で絞る
   ・入力速度(文字数 ÷ 前の投稿またはページ表示からの経過時間)が人間にはありえない速さ。常連でない端末だけ対象
   ・WebSocketの同時接続数(端末ごと・IPごと)
 
@@ -80,6 +81,7 @@ LOREM_MIN_WORDS, LOREM_RATIO = 8, 0.60    # Lorem ipsum(ダミーのラテン語
 TYPING_MIN_CHARS, TYPING_MAX_CPS = 80, 15    # 入力速度チェック: 空白を除いて80文字以上の投稿が、毎秒15文字を超える速さで来たら「人間では無理」とみなす(例: 200文字を3秒後に投稿=毎秒66文字)
 MOJI_CHARS, MOJI_MIN_COUNT, MOJI_RATIO = '縺繧繝縲', 8, 0.05    # 文字化け(UTF-8をShift_JISで読んだ「縺ｧ縺ｨ…」)。「縺」「繧」「繝」「縲」は普通の文章にほぼ出ない。8個以上かつ5%以上で対象
 PERIOD_MIN_LEN, PERIOD_REPEATS = 100, 2.5    # 全体が同じ塊の周期的なくり返し(塊の長さは問わない)。100文字以上で、2.5周以上くり返していれば対象
+HOT_IP_SECONDS = 1800.0                  # 悪質な端末が出たIPを「要注意」にしておく時間(30分)。その間、このIPの常連でない端末は確認(またはスローレーン)の対象。常連・会員・確認済みは影響なし
 GIB_STRIKE_WEIGHT = 3                      # 1回で違反3回分(すぐ「確認」の対象になる)
 GIB_ATTACK_COUNT, GIB_ATTACK_WINDOW = 5, 60.0   # サイト全体で1分に5回見つかったら、攻撃モードに入る(新規端末にTurnstile)
 # --- 違反の積み上げ ---
@@ -123,6 +125,7 @@ _site_posts = deque()
 _gib_site = deque()  # 意味のない文字列が見つかった時刻(サイト全体)
 _lane_ip = {}         # ipk -> deque[時刻]  スローレーン(Turnstile未設定時)のIP単位の枠
 _lane_global = deque()  # 攻撃モード中の「未確認端末」全体の枠
+_hot_ip = {}         # ipk -> 要注意の解除時刻(悪質な端末が出たIP。cookie/IDを作り直されても追えるように)
 _attack_until = 0.0
 _ws_count = {}
 _ws_total = 0
@@ -181,6 +184,18 @@ def _jaccard(a, b) -> float:
     if not a or not b:
         return 0.0
     return sum(1 for x, y in zip(a, b) if x == y) / len(a)
+
+
+def _mark_hot(ipk, now):
+    _hot_ip[ipk] = now + HOT_IP_SECONDS
+
+
+def report_ban(ip) -> None:
+    """app.py のバン処理から呼ぶ。バンした書き込みのIPを「要注意」にする(IDを変えて戻ってきても、そのIPの新規端末は絞られる)。
+    例: flood_guard.report_ban(banned_post_ip)。IPが分からなければ呼ばなくてよい。"""
+    if not ip or ip in security_guard.TRUSTED_IPS:
+        return
+    _mark_hot(security_guard.ip_key(ip), _now())
 
 
 def _strike(keys, now, weight=1):
@@ -473,7 +488,7 @@ async def _gate(keys, ipk, ip, now, reasons, turnstile_token, campaign_wait=0):
     if dq and now - dq[-1] < FALLBACK_WAIT:
         w = math.ceil(FALLBACK_WAIT - (now - dq[-1]))
         return Decision('wait', w, rs, f'投稿が集中しています。{w}秒お待ちください。')
-    population = 'attack' in reasons or 'churn' in reasons
+    population = 'attack' in reasons or 'churn' in reasons or 'hot_ip' in reasons
     if population:
         idq = _lane_ip.setdefault(ipk, deque())
         _slide(idq, now, FALLBACK_WAIT)
@@ -515,6 +530,7 @@ async def check_post(ip, token, dev, content, thread_id=0, *, is_member=False,
     if _is_gibberish(content):
         # ランダム文字列の連投(ボット)。内容そのものが決め手なので、IPやcookieを変えて来ても同じように止まる。
         _strike(keys, now, GIB_STRIKE_WEIGHT)
+        _mark_hot(ipk, now)
         if _strike_count(keys, now) >= STRIKES_FOR_MUTE and not _is_verified(keys, now):
             # 繰り返す端末は、普通の文面を混ぜて投稿してもしばらく止める(確認を通った端末は除く)
             for k in keys:
@@ -572,6 +588,8 @@ async def check_post(ip, token, dev, content, thread_id=0, *, is_member=False,
                 reasons.append('campaign')
 
     # --- 確認が必要か ---
+    if not trusted and not verified and _hot_ip.get(ipk, 0) > now:
+        reasons.append('hot_ip')       # 悪質な端末が出たIPの、常連でない端末(IDを作り直して戻ってきた荒らしを含む)
     if not trusted and not verified and _too_fast_for_human(content, keys, age, now):
         reasons.append('typing')
         _strike(keys, now)
@@ -602,6 +620,7 @@ async def check_post(ip, token, dev, content, thread_id=0, *, is_member=False,
         if blocked.action == 'challenge' and _strike_count(keys, now) >= STRIKES_FOR_MUTE:
             for k in keys:
                 _muted[k] = now + MUTE_SECONDS
+            _mark_hot(ipk, now)
             print(f'[flood_guard] {primary[0]}:{str(primary[1])[:10]} を {MUTE_SECONDS}秒ミュート(確認を通らず悪質な行動を繰り返した)')
         return blocked
 
@@ -637,7 +656,7 @@ def snapshot() -> dict:
     return {'attack_mode': attack_mode(now), 'tracked_keys': len(_posts), 'verified': sum(1 for v in _verified.values() if v > now),
             'muted': sum(1 for v in _muted.values() if v > now), 'ws_total': _ws_total,
             'campaign_blocked': sum(1 for v in _campaign_block.values() if v > now),
-            'gibberish_1min': len(_gib_site)}
+            'gibberish_1min': len(_gib_site), 'hot_ips': sum(1 for v in _hot_ip.values() if v > now)}
 
 
 # =========================================================
@@ -691,7 +710,7 @@ def _maybe_prune(now):
     _slide(_gib_site, now, GIB_ATTACK_WINDOW)
     for k in [k for k, dq in _lane_ip.items() if not dq or now - dq[-1] > 60.0]:
         _lane_ip.pop(k, None)
-    for table in (_muted, _verified, _campaign_block):
+    for table in (_muted, _verified, _campaign_block, _hot_ip):
         for k in [k for k, t in table.items() if t < now]:
             table.pop(k, None)
     for k in [k for k, s in _seen.items() if now - s[0] > 86400.0]:
