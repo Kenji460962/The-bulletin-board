@@ -54,6 +54,10 @@
             if (saved === 'light') {
                 document.documentElement.setAttribute('data-theme', 'light');
             }
+            try {
+                var fs = parseFloat(localStorage.getItem('talk_ch_font_scale'));
+                if (fs >= 0.7 && fs <= 1.6) document.documentElement.style.setProperty('--fs-scale', fs);
+            } catch (e) {}
         })();
     </script>
 
@@ -262,13 +266,13 @@
 
         .post-item { 
             margin-bottom: 16px; 
-            font-size: 14px; 
+            font-size: calc(14px * var(--fs-scale, 1)); 
             background: var(--panel-bg);
             padding: 12px 16px;
             border-radius: 8px;
             border: 1px solid var(--border-color);
         }
-        .post-meta { color: var(--text-muted); font-size: 13px; margin-bottom: 6px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+        .post-meta { color: var(--text-muted); font-size: calc(13px * var(--fs-scale, 1)); margin-bottom: 6px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
         /* レス投稿者のアバター */
         .post-avatar {
@@ -517,6 +521,16 @@
     #more-menu .more-item:hover { background: rgba(127,127,127,.15); }
     #more-menu .more-item.danger { color: var(--danger-color, #ef4444); }
     #more-menu .more-sep { height: 1px; background: var(--border-color); margin: 4px 0; }
+    #more-menu.has-settings { min-width: 232px; }
+    #more-menu .more-settings { padding: 8px 14px 10px; cursor: default; }
+    #more-menu .more-settings-title { font-size: 11px; color: var(--text-muted); margin: 0 0 6px; font-weight: 700; }
+    #more-menu .more-settings-label { font-size: 12px; color: var(--text-muted); margin: 8px 0 4px; }
+    #more-menu .seg { display: flex; border: 1px solid var(--border-color); border-radius: 6px; overflow: hidden; }
+    #more-menu .seg-btn { flex: 1; background: none; border: none; border-radius: 0; padding: 7px 8px; font-size: 12px;
+        color: inherit; cursor: pointer; white-space: nowrap; font-family: inherit; }
+    #more-menu .seg-btn + .seg-btn { border-left: 1px solid var(--border-color); }
+    #more-menu .seg-btn:hover { background: rgba(127,127,127,.15); }
+    #more-menu .seg-btn.active, #more-menu .seg-btn.active:hover { background: var(--accent-color); color: #0f172a; font-weight: 700; }
     .retract-btn { font-size: 10.5px; padding: 1px 7px; border-radius: 6px; cursor: pointer; background: transparent;
         color: var(--text-muted); border: 1px solid var(--border-color); white-space: nowrap; }
     .retract-btn:hover { color: var(--danger-color, #ef4444); border-color: var(--danger-color, #ef4444); }
@@ -543,7 +557,6 @@
                 <button type="button" id="online-toggle" class="online-toggle" aria-haspopup="true" aria-expanded="false">オンライン人数: <strong id="active-count">{{ active_count }}</strong>人</button>
             </div>
             <div style="display: flex; align-items: center; gap: 6px;">
-                <button type="button" id="theme-toggle-btn" class="theme-toggle-btn">🌙</button>
                 <div id="mode-toggle" style="display: flex; border: 1px solid var(--border-color); border-radius: 6px; overflow: hidden; font-size: 11px;">
                     <button type="button" id="mode-btn-view" class="mode-btn" style="border: none; padding: 4px 8px; cursor: pointer;">スレ閲覧</button>
                     <button type="button" id="mode-btn-realtime" class="mode-btn" style="border: none; padding: 4px 8px; cursor: pointer;">リアルタイム</button>
@@ -1610,6 +1623,74 @@
     var menu = document.getElementById('more-menu');
     if (!menu) return;
     var current = null;
+    var holdUntil = 0;   // 設定変更で一覧が再配置されても、メニューを閉じないための猶予
+    var rootEl = document.documentElement;
+    var FONT_STEPS = [['小', 0.85], ['標準', 1], ['大', 1.15], ['特大', 1.3]];
+
+    function isLight() { return rootEl.getAttribute('data-theme') === 'light'; }
+    function curScale() {
+        var v = parseFloat(rootEl.style.getPropertyValue('--fs-scale'));
+        return (v >= 0.7 && v <= 1.6) ? v : 1;
+    }
+    // 変更前後でレス一覧の見ている位置がずれないようにする(最下部にいたら最下部のまま)
+    function keepScroll(change) {
+        var pc = document.getElementById('postsContainer');
+        if (!pc) { change(); return; }
+        var atBottom = pc.scrollHeight - pc.scrollTop - pc.clientHeight < 40;
+        var ratio = pc.scrollHeight ? pc.scrollTop / pc.scrollHeight : 0;
+        change();
+        pc.style.scrollBehavior = 'auto';
+        pc.scrollTop = atBottom ? pc.scrollHeight : ratio * pc.scrollHeight;
+        pc.style.scrollBehavior = '';
+    }
+    function setTheme(light) {
+        if (light) rootEl.setAttribute('data-theme', 'light'); else rootEl.removeAttribute('data-theme');
+        try { localStorage.setItem('talk_ch_theme', light ? 'light' : 'dark'); } catch (e) {}
+    }
+    function setScale(v) {
+        keepScroll(function () { rootEl.style.setProperty('--fs-scale', String(v)); });
+        try { localStorage.setItem('talk_ch_font_scale', String(v)); } catch (e) {}
+    }
+    function segGroup(label, choices, onPick) {
+        var wrap = document.createElement('div');
+        var lab = document.createElement('div');
+        lab.className = 'more-settings-label'; lab.textContent = label;
+        var seg = document.createElement('div');
+        seg.className = 'seg'; seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', label);
+        choices.forEach(function (c) {
+            var b = document.createElement('button');
+            b.type = 'button'; b.className = 'seg-btn' + (c.on ? ' active' : '');
+            b.textContent = c.text; b.setAttribute('aria-pressed', c.on ? 'true' : 'false');
+            b.addEventListener('click', function () {
+                holdUntil = Date.now() + 600;
+                onPick(c.value);
+                Array.prototype.forEach.call(seg.children, function (x) {
+                    x.classList.toggle('active', x === b);
+                    x.setAttribute('aria-pressed', x === b ? 'true' : 'false');
+                });
+            });
+            seg.appendChild(b);
+        });
+        wrap.appendChild(lab); wrap.appendChild(seg);
+        return wrap;
+    }
+    function settingsBlock() {
+        var box = document.createElement('div');
+        box.className = 'more-settings';
+        var title = document.createElement('div');
+        title.className = 'more-settings-title'; title.textContent = '表示設定';
+        box.appendChild(title);
+        var light = isLight();
+        box.appendChild(segGroup('テーマ', [
+            { text: 'ライト', value: true, on: light },
+            { text: 'ダーク', value: false, on: !light }
+        ], setTheme));
+        var sc = curScale();
+        box.appendChild(segGroup('文字の大きさ', FONT_STEPS.map(function (f) {
+            return { text: f[0], value: f[1], on: Math.abs(f[1] - sc) < 0.001 };
+        }), setScale));
+        return box;
+    }
 
     function item(label, opts) {
         var b = document.createElement('button');
@@ -1633,6 +1714,13 @@
         var kind = btn.getAttribute('data-kind');
         var id = btn.getAttribute('data-id');
         var admin = btn.getAttribute('data-admin') === '1';
+
+        // スレッド全体の「⋯」(ヘッダー)だけ、先頭に表示設定(テーマ・文字の大きさ)を出す
+        menu.classList.toggle('has-settings', kind === 'thread');
+        if (kind === 'thread') {
+            menu.appendChild(settingsBlock());
+            menu.appendChild(sep());
+        }
 
         // 通報(既存の通報ダイアログを使う。.report-btn は document でイベント委譲されている)
         menu.appendChild(item('通報する', { cls: 'report-btn', attrs: { 'data-report-type': kind, 'data-report-id': id } }));
@@ -1683,6 +1771,8 @@
     }
 
     document.addEventListener('click', function (e) {
+        // 表示設定欄の操作ではメニューを閉じない
+        if (e.target.closest && e.target.closest('#more-menu .more-settings')) return;
         var btn = e.target.closest('.more-btn');
         if (btn) {
             e.stopPropagation();
@@ -1694,7 +1784,10 @@
     }, true);
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape') close(); });
     window.addEventListener('resize', close);
-    document.addEventListener('scroll', close, true);   // レス一覧のスクロールでも閉じる
+    document.addEventListener('scroll', function () {   // レス一覧のスクロールでも閉じる(設定変更直後は除く)
+        if (Date.now() < holdUntil) return;
+        close();
+    }, true);
 })();
 
 // ---- レスの送信取り消し ----
