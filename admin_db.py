@@ -247,6 +247,21 @@ async def db_rows(request: Request, table: str):
     editable = _edit_enabled() and table not in READONLY_TABLES and pk is not None and not _hidden(pk)
     deletable = (_delete_enabled() and table not in READONLY_TABLES and table not in _delete_blocked()
                  and pk is not None and used is not None and used == pgk)
+    why = ""
+    if not deletable:
+        if not _edit_enabled():
+            why = "環境変数 ADMIN_DB_READONLY=1 のため、削除は無効です。"
+        elif os.environ.get("ADMIN_DB_DELETE", "1") == "0":
+            why = "環境変数 ADMIN_DB_DELETE=0 のため、削除は無効です。"
+        elif table in READONLY_TABLES:
+            why = "このテーブルは閲覧のみのため、削除できません。"
+        elif table in _delete_blocked():
+            why = "このテーブルは削除禁止に指定されています(admin_db.py の DELETE_BLOCKED_TABLES / 環境変数 ADMIN_DB_DELETE_BLOCK)。"
+        elif pk is None:
+            why = "主キーが複合のテーブルのため、削除できません。"
+        else:
+            why = "行を特定できないため(WITHOUT ROWID など)、削除できません。"
+        why = f"<div class='warn'>🗑 削除ボタンが出ない理由: {_e(why)}</div>"
     head = ("<th class='c'><input type='checkbox' id='all' title='このページを全選択'></th>" if deletable else "") \
         + "".join(f"<th>{_e(n)}</th>" for n in shown) + ("<th></th>" if editable else "")
     body = ""
@@ -283,7 +298,7 @@ async def db_rows(request: Request, table: str):
         table_html = (f"<form method='post' action='/admin/db/{quote(table)}/delete'>"
                       f"<input type='hidden' name='csrf' value='{_e(_csrf(request))}'><input type='hidden' name='step' value='preview'>"
                       f"{hidden_f}{table_html}{btns}</form>{js}")
-    return _page(table, f"<h1>{_e(table)}{tag}</h1>{dnote}{mnote}{search}{table_html}{nxt}")
+    return _page(table, f"<h1>{_e(table)}{tag}</h1>{dnote}{why}{mnote}{search}{table_html}{nxt}")
 
 
 # ---------------- 編集 ----------------
