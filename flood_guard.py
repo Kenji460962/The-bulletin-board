@@ -63,10 +63,15 @@ ATTACK_POSTS_30S = 45                      # サイト全体で30秒に45投稿(
 ATTACK_SECONDS = 300
 TRUST_MIN_POSTS, TRUST_MIN_AGE = 5, 600.0  # 5投稿以上かつ10分以上前から見ている端末 / ログイン会員は「常連」
 # --- 使い捨てcookie ---
-CHURN_IDS, CHURN_WINDOW, CHURN_RATIO, CHURN_RATE_60S = 30, 600.0, 0.5, 60   # 同じIPから10分に30台以上の「未確認の端末」が投稿し、かつ投稿の半数以上が「その端末の初投稿」
+CHURN_IDS, CHURN_WINDOW, CHURN_RATIO, CHURN_RATE_60S = 30, 600.0, 0.5, 20   # 同じIPから10分に30台以上の「未確認の端末」が投稿し、かつ投稿の半数以上が「その端末の初投稿」
                                                         # さらに、その未確認端末の投稿が同じIPから1分に60件以上(=1秒に1件)。
                                                         # (cookieを毎回作り直す荒らしは投稿のほぼ全部が初投稿で速い。共有IPの普通の人たちは1人が何回も書く・ゆっくり書くので当たらない。
                                                         #  再起動直後や学校の一斉アクセスで「全員が初めて」に見えても、速度が足りないので当たらない)
+# --- 意味のない文字列(記号まじりのランダム文字列)の連投 ---
+GIB_MIN_RUN = 60                           # 空白なしのASCII列がこの長さ以上のときだけ判定(コード片・短い顔文字を巻き込まない)
+GIB_SYMBOL_RATIO, GIB_SWITCH_RATIO, GIB_MIN_DISTINCT = 0.20, 0.60, 25   # 記号の割合 / 文字種の切り替わり率 / 異なる文字の数
+GIB_STRIKE_WEIGHT = 3                      # 1回で違反3回分(すぐ「確認」の対象になる)
+GIB_ATTACK_COUNT, GIB_ATTACK_WINDOW = 5, 60.0   # サイト全体で1分に5回見つかったら、攻撃モードに入る(新規端末にTurnstile)
 # --- 違反の積み上げ ---
 STRIKE_WINDOW = 600.0
 STRIKES_FOR_CHALLENGE, STRIKES_FOR_MUTE, MUTE_SECONDS = 3, 8, 600
@@ -105,6 +110,7 @@ _campaign = {}       # 正規化hash -> deque[(時刻, key)]
 _campaign_block = {} # 正規化hash -> 解除時刻
 _ip_ids = {}         # ipk -> deque[(時刻, key)]  未確認の新規端末の投稿
 _site_posts = deque()
+_gib_site = deque()  # 意味のない文字列が見つかった時刻(サイト全体)
 _lane_ip = {}         # ipk -> deque[時刻]  スローレーン(Turnstile未設定時)のIP単位の枠
 _lane_global = deque()  # 攻撃モード中の「未確認端末」全体の枠
 _attack_until = 0.0
@@ -232,6 +238,42 @@ def _is_robotic(keys, now) -> bool:
     return False
 
 
+_URL_RE = re.compile(r'https?://\S+')
+_ASCII_RUN_RE = re.compile(r'[!-~]+')       # 空白なしのASCII印字文字の連なり(ひらがな・漢字・絵文字・空白で途切れる)
+
+
+def _cls(c: str) -> int:
+    if 'a' <= c <= 'z':
+        return 1
+    if 'A' <= c <= 'Z':
+        return 2
+    if '0' <= c <= '9':
+        return 3
+    return 4
+
+
+def _is_gibberish(text: str) -> bool:
+    """「fpWAI!]|[B#,W8a1R0S1o+5^Ww@R2...」のような、記号まじりのランダム文字列か。
+    普通の文章(日本語・英語・URL・コード片・ハッシュ値・顔文字・ASCIIアート)には当たらないように、4つの条件が全部そろったときだけ True。
+      ・空白なしのASCII列が GIB_MIN_RUN 文字以上
+      ・記号の割合が高い(ハッシュやBase64は記号が少ないので当たらない)
+      ・小文字/大文字/数字/記号の切り替わりが激しい(「!!!!!」「|_|_|」のような繰り返しは当たらない)
+      ・使われている文字の種類が多い(コード片は種類が少ない)
+    content は html.escape 済みで渡ってくるので、先に元に戻す。"""
+    t = html.unescape(text or '')
+    t = _URL_RE.sub(' ', t)
+    t = re.sub(r'>>\d+', ' ', t)
+    for run in _ASCII_RUN_RE.findall(t):
+        if len(run) < GIB_MIN_RUN:
+            continue
+        cl = [_cls(c) for c in run]
+        symbols = sum(1 for c in cl if c == 4) / len(run)
+        switches = sum(1 for a, b in zip(cl, cl[1:]) if a != b) / (len(run) - 1)
+        if symbols >= GIB_SYMBOL_RATIO and switches >= GIB_SWITCH_RATIO and len(set(run)) >= GIB_MIN_DISTINCT:
+            return True
+    return False
+
+
 def attack_mode(now=None) -> bool:
     return (now if now is not None else _now()) < _attack_until
 
@@ -345,6 +387,17 @@ async def check_post(ip, token, dev, content, thread_id=0, *, is_member=False,
         _strike(keys, now, 2)
         return Decision('wait', 3, 'too_fast', '操作が速すぎます。少し待ってからお試しください。')
 
+    if _is_gibberish(content):
+        # ランダム文字列の連投(ボット)。内容そのものが決め手なので、IPやcookieを変えて来ても同じように止まる。
+        _strike(keys, now, GIB_STRIKE_WEIGHT)
+        _slide(_gib_site, now, GIB_ATTACK_WINDOW)
+        _gib_site.append(now)
+        if len(_gib_site) >= GIB_ATTACK_COUNT:
+            if not attack_mode(now):
+                print('[flood_guard] 意味のない文字列の連投を検知。攻撃モードに入りました(新規端末の投稿に確認を求めます)')
+            _attack_until = max(_attack_until, now + ATTACK_SECONDS)
+        return Decision('reject', 0, 'gibberish', '投稿できませんでした。')
+
     verified = _is_verified(keys, now)
     if not verified and any(_muted.get(k, 0) > now for k in keys):
         w = int(max(_muted.get(k, 0) for k in keys) - now) + 1
@@ -393,6 +446,8 @@ async def check_post(ip, token, dev, content, thread_id=0, *, is_member=False,
         _attack_until = now + ATTACK_SECONDS
     if attack_mode(now) and not trusted:
         reasons.append('attack')
+        if age is None:          # 攻撃中だけ: ページを開かず直接POSTしてくる(署名つきフォームトークンなし)新規端末は確認の対象
+            reasons.append('noform')
     if not trusted and not verified:
         idq = _ip_ids.setdefault(ipk, deque())
         _slide_t(idq, now, CHURN_WINDOW)
@@ -441,7 +496,8 @@ def snapshot() -> dict:
     now = _now()
     return {'attack_mode': attack_mode(now), 'tracked_keys': len(_posts), 'verified': sum(1 for v in _verified.values() if v > now),
             'muted': sum(1 for v in _muted.values() if v > now), 'ws_total': _ws_total,
-            'campaign_blocked': sum(1 for v in _campaign_block.values() if v > now)}
+            'campaign_blocked': sum(1 for v in _campaign_block.values() if v > now),
+            'gibberish_1min': len(_gib_site)}
 
 
 # =========================================================
@@ -492,6 +548,7 @@ def _maybe_prune(now):
     for table in (_hist, _campaign, _ip_ids):
         for k in [k for k, dq in table.items() if not dq or now - dq[-1][0] > 700.0]:
             table.pop(k, None)
+    _slide(_gib_site, now, GIB_ATTACK_WINDOW)
     for k in [k for k, dq in _lane_ip.items() if not dq or now - dq[-1] > 60.0]:
         _lane_ip.pop(k, None)
     for table in (_muted, _verified, _campaign_block):
