@@ -3671,6 +3671,11 @@ async def _ensure_favorites_schema():
             await conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_thread_favorites_user ON thread_favorites(user_id, id)"
             )
+            # 「最後に開いた日時」(ロビーのウィジェットの並び順用)。既存テーブルには列を足す
+            try:
+                await conn.execute("ALTER TABLE thread_favorites ADD COLUMN last_opened_at TEXT")
+            except Exception:
+                pass   # 追加済みのときは失敗するので無視してよい
             await conn.commit()
         except Exception as e:
             print(f"お気に入りのスキーマ作成エラー: {e}")
@@ -3690,7 +3695,8 @@ async def _load_thread_favorites(member_id):
             "SELECT t.id, t.title, t.category, "
             "       (SELECT COUNT(*) FROM replies r WHERE r.thread_id = t.id) AS replies_count "
             "FROM thread_favorites f JOIN threads t ON t.id = f.thread_id "
-            "WHERE f.user_id = ? ORDER BY f.id DESC LIMIT ?",
+            "WHERE f.user_id = ? "
+            "ORDER BY COALESCE(f.last_opened_at, f.created_at) DESC, f.id DESC LIMIT ?",
             [member_id, FAVORITE_WIDGET_LIMIT]
         ),
     )
@@ -3700,6 +3706,18 @@ async def _load_thread_favorites(member_id):
         if not t.get('category'):
             t['category'] = DEFAULT_THREAD_CATEGORY
     return ids, widget
+
+
+async def _touch_favorite_opened(member_id, thread_id):
+    """お気に入り済みのスレを開いたとき、「最後に開いた日時」を更新する(失敗しても無視)。"""
+    try:
+        await execute_query(
+            "UPDATE thread_favorites SET last_opened_at = datetime('now') "
+            "WHERE user_id = ? AND thread_id = ?",
+            [member_id, thread_id]
+        )
+    except Exception as e:
+        print(f"お気に入り開封日時の更新エラー: {e}")
 
 
 @app.post('/api/thread_favorite/{thread_id}')
@@ -3734,7 +3752,8 @@ async def api_thread_favorite_toggle(request: Request, thread_id: int):
                     "error": f"お気に入りは{FAVORITE_LIMIT_PER_USER}件までです。いらないものを外してください。"
                 }, 400)
             await execute_query(
-                "INSERT OR IGNORE INTO thread_favorites (user_id, thread_id) VALUES (?, ?)",
+                "INSERT OR IGNORE INTO thread_favorites (user_id, thread_id, last_opened_at) "
+                "VALUES (?, ?, datetime('now'))",
                 [member_id, thread_id]
             )
             favorited = True
@@ -4406,6 +4425,10 @@ async def thread_view(request: Request, thread_id: int):
     client_ip = get_client_ip(request)
     if await is_banned_request(request, client_ip):
         return (error_page("あなたはアクセス禁止（BAN）されています。", 403) if request.method == 'GET' else text_resp("あなたはアクセス禁止（BAN）されています。", 403))
+
+    # ログイン中の会員がスレを開いたら、お気に入りの「最後に開いた日時」を更新(表示を待たせないよう裏で実行)
+    if request.method == 'GET' and request.session.get('member_id'):
+        asyncio.create_task(_touch_favorite_opened(request.session.get('member_id'), thread_id))
 
     if request.method == 'POST':
         form = await request.form()
