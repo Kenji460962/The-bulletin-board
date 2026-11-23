@@ -168,10 +168,7 @@
         .sidebar {
             width: var(--sidebar-w);
             flex: 0 0 var(--sidebar-w);
-            /* 背景写真の上でも文字が読めるよう、ごく薄い下地を敷く */
-            background: color-mix(in srgb, var(--card-bg) 28%, transparent);
-            -webkit-backdrop-filter: blur(4px);
-            backdrop-filter: blur(4px);
+            background: transparent;
             border-right: 1px solid var(--card-border);
             height: 100vh;
             position: sticky;
@@ -277,7 +274,7 @@
         .side-section-label {
             font-size: calc(11px * var(--fs-scale, 1));
             font-weight: 700;
-            color: var(--text-muted);
+            color: var(--text-faint);
             text-transform: uppercase;
             letter-spacing: 0.03em;
             padding: 14px 8px 6px;
@@ -289,7 +286,7 @@
             display: flex; align-items: center; gap: 14px;
             background: transparent;
             border: none;
-            color: var(--text);
+            color: var(--text-muted);
             font-family: inherit;
             font-size: calc(15.5px * var(--fs-scale, 1));
             font-weight: 600;
@@ -321,10 +318,10 @@
             user-select: none;
         }
         .side-collapsible-head span.label {
-            font-size: calc(11px * var(--fs-scale, 1)); font-weight: 700; color: var(--text-muted);
+            font-size: calc(11px * var(--fs-scale, 1)); font-weight: 700; color: var(--text-faint);
             text-transform: uppercase; letter-spacing: 0.03em;
         }
-        .side-collapsible-head .chev { color: var(--text-muted); font-size: calc(11px * var(--fs-scale, 1)); transition: transform 0.15s ease; }
+        .side-collapsible-head .chev { color: var(--text-faint); font-size: calc(11px * var(--fs-scale, 1)); transition: transform 0.15s ease; }
         .side-collapsible-head.collapsed .chev { transform: rotate(-90deg); }
         .side-collapsible-body { display: flex; flex-direction: column; gap: 1px; }
         .side-collapsible-body.collapsed { display: none; }
@@ -892,6 +889,21 @@
             color: var(--text);
         }
         .lobby-title .accent { color: var(--primary); }
+        /* ---- ロビー：Welcomeの右に置くマスコット(とくちゃん) ---- */
+        .lobby-hero-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+        .lobby-hero-text { flex: 1 1 auto; min-width: 0; }
+        .lobby-mascot { flex: 0 0 auto; width: 130px; height: 130px; cursor: pointer; }
+        .lobby-mascot[hidden] { display: none; }
+        .lobby-mascot-float { width: 100%; height: 100%; opacity: 0; transition: opacity .4s; }
+        .lobby-mascot-float.ready { opacity: 1; }
+        .lobby-mascot-float.floating { animation: lobby-mascot-float 3s ease-in-out infinite; }
+        .lobby-mascot model-viewer { width: 100%; height: 100%; background: transparent; --poster-color: transparent; pointer-events: none; }
+        @keyframes lobby-mascot-float {
+            0%, 100% { transform: translateY(4px); }
+            50%      { transform: translateY(-6px); }
+        }
+        @media (max-width: 560px) { .lobby-mascot { width: 92px; height: 92px; } }
+
         .lobby-desc {
             font-size: calc(15px * var(--fs-scale, 1)); color: var(--text-muted); line-height: 1.7;
             max-width: 620px; margin: 0;
@@ -1395,10 +1407,148 @@
 
                         <!-- 1. Welcome（ウェルカムメッセージ・検索バー／オンライン人数は上部トップバー） -->
                         <div class="glass-panel lobby-hero">
-                            <h1 class="lobby-title">Welcome to talk<span class="accent">-ch</span></h1>
-                            <p class="lobby-desc">
-                                ルールを守って、自由に書き込んでください。みんなで楽しく話せる掲示板です。
-                            </p>
+                            <div class="lobby-hero-head">
+                                <div class="lobby-hero-text">
+                                    <h1 class="lobby-title">Welcome to talk<span class="accent">-ch</span></h1>
+                                    <p class="lobby-desc">
+                                        ルールを守って、自由に書き込んでください。みんなで楽しく話せる掲示板です。
+                                    </p>
+                                </div>
+                                <!-- とくちゃん(3D)。回線が細い/データ節約の人には出さず、読み込みは表示完了後・見えたときだけ -->
+                                <div class="lobby-mascot" id="lobby-mascot" hidden role="img" aria-label="talk-chのマスコット「とくちゃん」(クリックで反応します)">
+                                    <div class="lobby-mascot-float" id="lobby-mascot-float"></div>
+                                </div>
+                                <script>
+(function () {
+                                    var box = document.getElementById('lobby-mascot');
+                                    var floatBox = document.getElementById('lobby-mascot-float');
+                                    if (!box || !floatBox) return;
+                                
+                                    // スレッド画面(_mascot_helper.html)と同じURLにして、ブラウザのキャッシュを共有する
+                                    var MV_SRC = '/static/model-viewer.min.js?v=20261026b';
+                                    var GLB_SRC = '/static/talk_ch_mascot.glb?v=20261026b';
+                                    var FACE_SRC = '/static/mascot_face.js?v=20261026b';
+                                    var LOAD_TIMEOUT_MS = 10000;   // これ以上かかったら諦めて非表示にする(遅い回線・プロキシ対策)
+                                
+                                    var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                                    var conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+                                
+                                    function isSlowConnection() {
+                                        if (!conn) return false;
+                                        if (conn.saveData) return true;
+                                        var t = conn.effectiveType || '';
+                                        if (t === 'slow-2g' || t === '2g' || t === '3g') return true;
+                                        if (typeof conn.downlink === 'number' && conn.downlink > 0 && conn.downlink < 1.5) return true;
+                                        return false;
+                                    }
+                                
+                                    // 遅い回線・データ節約の人には3Dを出さない(場所も取らない)
+                                    if (isSlowConnection()) return;
+                                    box.hidden = false;
+                                
+                                    var mv = null, face = null, busy = false, started = false;
+                                
+                                    function giveUp(e) {
+                                        console.error('[talk-ch lobby mascot] 表示を見送りました', e);
+                                        if (mv && mv.parentNode) mv.parentNode.removeChild(mv);
+                                        mv = null;
+                                        box.hidden = true;
+                                    }
+                                
+                                    function loadFace() {
+                                        if (window.TalkChFace) return Promise.resolve();
+                                        return new Promise(function (resolve) {
+                                            var sc = document.createElement('script');
+                                            sc.src = FACE_SRC;
+                                            sc.onload = resolve;
+                                            sc.onerror = function () { resolve(); };   // 表情が無くてもモデルは出せる
+                                            document.head.appendChild(sc);
+                                        });
+                                    }
+                                
+                                    function load() {
+                                        return import(MV_SRC)
+                                            .then(function () { return customElements.whenDefined('model-viewer'); })
+                                            .then(function () {
+                                                mv = document.createElement('model-viewer');
+                                                mv.setAttribute('src', GLB_SRC);
+                                                mv.setAttribute('alt', 'talk-chのマスコット');
+                                                mv.setAttribute('camera-orbit', '180deg 80deg auto');
+                                                mv.setAttribute('field-of-view', '30deg');
+                                                mv.setAttribute('environment-image', 'neutral');
+                                                mv.setAttribute('exposure', '1.1');
+                                                mv.setAttribute('shadow-intensity', '0');
+                                                mv.setAttribute('interaction-prompt', 'none');
+                                                mv.setAttribute('loading', 'eager');
+                                                mv.setAttribute('disable-zoom', '');
+                                                mv.setAttribute('disable-pan', '');
+                                                floatBox.appendChild(mv);
+                                                return new Promise(function (resolve, reject) {
+                                                    var timer = setTimeout(function () { reject(new Error('timeout')); }, LOAD_TIMEOUT_MS);
+                                                    mv.addEventListener('load', function () { clearTimeout(timer); resolve(); }, { once: true });
+                                                    mv.addEventListener('error', function (e) { clearTimeout(timer); reject(e); }, { once: true });
+                                                });
+                                            })
+                                            .then(loadFace)
+                                            .then(function () {
+                                                if (window.TalkChFace) {
+                                                    face = window.TalkChFace.attach(mv, { initial: 'neutral' });
+                                                    face.set('smile');
+                                                }
+                                                floatBox.classList.add('ready');
+                                                if (!reduce) floatBox.classList.add('floating');
+                                            });
+                                    }
+                                
+                                    function start() {
+                                        if (started) return;
+                                        started = true;
+                                        load().catch(giveUp);
+                                    }
+                                
+                                    // ページの表示が終わって手が空いたあと、かつロビーが実際に見えたときだけ読み込む
+                                    function whenIdle(fn) {
+                                        if ('requestIdleCallback' in window) requestIdleCallback(fn, { timeout: 3000 });
+                                        else setTimeout(fn, 1500);
+                                    }
+                                    function onLoaded(fn) {
+                                        if (document.readyState === 'complete') fn();
+                                        else window.addEventListener('load', fn, { once: true });
+                                    }
+                                    onLoaded(function () {
+                                        whenIdle(function () {
+                                            if (!('IntersectionObserver' in window)) { start(); return; }
+                                            var io = new IntersectionObserver(function (entries) {
+                                                if (entries.some(function (en) { return en.isIntersecting; })) { io.disconnect(); start(); }
+                                            });
+                                            io.observe(box);
+                                        });
+                                    });
+                                
+                                    // クリックでくるっと1回転して笑う
+                                    function easeOut(t) { return 1 - Math.pow(1 - t, 3); }
+                                    box.addEventListener('click', function () {
+                                        if (!mv || busy) return;
+                                        busy = true;
+                                        if (face) face.set('laugh');
+                                        if (reduce) {
+                                            setTimeout(function () { if (face) face.set('smile'); busy = false; }, 800);
+                                            return;
+                                        }
+                                        var ms = 900, t0 = performance.now();
+                                        (function step(now) {
+                                            var t = Math.min((now - t0) / ms, 1);
+                                            mv.orientation = '0deg 0deg ' + (360 * easeOut(t)) + 'deg';
+                                            if (t < 1) { requestAnimationFrame(step); return; }
+                                            mv.orientation = '0deg 0deg 0deg';
+                                            if (face) face.set('smile');
+                                            busy = false;
+                                        })(t0);
+                                    });
+                                })();
+                                
+                                </script>
+                            </div>
                             <form id="search-thread-form" class="search-box" action="{{ url_for('index') }}" method="GET">
                                 <input type="hidden" name="tab" value="threads">
                                 {% if current_category %}<input type="hidden" name="category" value="{{ current_category }}">{% endif %}
