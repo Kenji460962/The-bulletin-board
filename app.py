@@ -310,6 +310,7 @@ async def _startup_redis():
     await _ensure_ban_schema()
     await game_service.ensure_schemas()
     await _ensure_group_schema()
+    await _ensure_favorites_schema()
     await points_service.ensure_schema()
     await _ensure_login_bonus_schema()
     await _ensure_perf_indexes()
@@ -3646,6 +3647,104 @@ async def _fetch_threads_with_stats(where_sql, where_params, order_sql, limit=No
     return await execute_query(sql, params)
 
 
+# ---------------------------------------------------------------------
+# スレッドのお気に入り(⭐)
+# ---------------------------------------------------------------------
+FAVORITE_LIMIT_PER_USER = 200       # 1人が登録できる上限
+FAVORITE_WIDGET_LIMIT = 30          # ロビーのウィジェットに出す最大件数
+
+
+async def _ensure_favorites_schema():
+    """スレッドのお気に入り用テーブルを起動時に用意する(冪等)。"""
+    conn = await _get_db_conn()
+    async with _db_lock:
+        try:
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS thread_favorites (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    thread_id INTEGER NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    UNIQUE (user_id, thread_id)
+                )
+            """)
+            await conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_thread_favorites_user ON thread_favorites(user_id, id)"
+            )
+            await conn.commit()
+        except Exception as e:
+            print(f"お気に入りのスキーマ作成エラー: {e}")
+
+
+async def _load_thread_favorites(member_id):
+    """ロビー用。(お気に入り済みスレIDのリスト, ウィジェット表示用スレ情報のリスト) を返す。
+    未ログインなら両方空。新しく登録した順。"""
+    if not member_id:
+        return [], []
+    ids_res, widget_res = await asyncio.gather(
+        execute_query(
+            "SELECT thread_id FROM thread_favorites WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+            [member_id, FAVORITE_LIMIT_PER_USER]
+        ),
+        execute_query(
+            "SELECT t.id, t.title, t.category, "
+            "       (SELECT COUNT(*) FROM replies r WHERE r.thread_id = t.id) AS replies_count "
+            "FROM thread_favorites f JOIN threads t ON t.id = f.thread_id "
+            "WHERE f.user_id = ? ORDER BY f.id DESC LIMIT ?",
+            [member_id, FAVORITE_WIDGET_LIMIT]
+        ),
+    )
+    ids = [int(r['thread_id']) for r in (ids_res or [])]
+    widget = list(widget_res or [])
+    for t in widget:
+        if not t.get('category'):
+            t['category'] = DEFAULT_THREAD_CATEGORY
+    return ids, widget
+
+
+@app.post('/api/thread_favorite/{thread_id}')
+async def api_thread_favorite_toggle(request: Request, thread_id: int):
+    """お気に入りのON/OFFを切り替える(会員のみ)。"""
+    member_id, err = await _require_member(request)
+    if err:
+        return err
+
+    exists = await execute_query("SELECT 1 AS ok FROM threads WHERE id = ? LIMIT 1", [thread_id])
+    if not exists:
+        return json_resp({"success": False, "error": "スレッドが見つかりません。"}, 404)
+
+    try:
+        current = await execute_query(
+            "SELECT id FROM thread_favorites WHERE user_id = ? AND thread_id = ? LIMIT 1",
+            [member_id, thread_id]
+        )
+        if current:
+            await execute_query(
+                "DELETE FROM thread_favorites WHERE user_id = ? AND thread_id = ?",
+                [member_id, thread_id]
+            )
+            favorited = False
+        else:
+            cnt = await execute_query(
+                "SELECT COUNT(*) AS cnt FROM thread_favorites WHERE user_id = ?", [member_id]
+            )
+            if cnt and int(cnt[0]['cnt']) >= FAVORITE_LIMIT_PER_USER:
+                return json_resp({
+                    "success": False,
+                    "error": f"お気に入りは{FAVORITE_LIMIT_PER_USER}件までです。いらないものを外してください。"
+                }, 400)
+            await execute_query(
+                "INSERT OR IGNORE INTO thread_favorites (user_id, thread_id) VALUES (?, ?)",
+                [member_id, thread_id]
+            )
+            favorited = True
+    except Exception as e:
+        print(f"お気に入り処理エラー: {e}")
+        return json_resp({"success": False, "error": "処理に失敗しました。"}, 500)
+
+    return json_resp({"success": True, "favorited": favorited, "thread_id": thread_id})
+
+
 @app.api_route('/', methods=['GET', 'HEAD'])
 async def index(request: Request):
     client_ip = get_client_ip(request)
@@ -3700,7 +3799,7 @@ async def index(request: Request):
     # 直列にawaitせず並列に投げてD1往復の回数分の待ち時間を潰す。
     # (トップページは最もアクセスされるページなので、ここの直列化が
     #  サイト全体の体感速度に一番効いていた)
-    threads_result, admin_result, active_count_result, current_member_result, unread_dm_result, thread_total_result = await asyncio.gather(
+    threads_result, admin_result, active_count_result, current_member_result, unread_dm_result, thread_total_result, favorites_result = await asyncio.gather(
         _fetch_threads_with_stats(where_sql, where_params, order_sql, limit=per_page, offset=start_index),
         execute_query("SELECT message FROM admin_messages WHERE id = ?", [1]),
         update_and_get_user_counts(user_token, "lobby", request),
@@ -3708,6 +3807,8 @@ async def index(request: Request):
         get_unread_dm_count(request),
         # ページ番号表示用の総スレッド数(一覧と同じ絞り込み条件)
         execute_query(f"SELECT COUNT(*) AS cnt FROM threads t {where_sql}", list(where_params)),
+        # ⭐お気に入り(ロビーのウィジェットと、スレ一覧の星の状態に使う。未ログインなら空)
+        _load_thread_favorites(request.session.get('member_id')),
         return_exceptions=True,
     )
 
@@ -3719,6 +3820,12 @@ async def index(request: Request):
     active_count = 0 if isinstance(active_count_result, Exception) else active_count_result
     current_member = None if isinstance(current_member_result, Exception) else current_member_result
     unread_dm_count = 0 if isinstance(unread_dm_result, Exception) else unread_dm_result
+    if isinstance(favorites_result, Exception):
+        print(f"お気に入り取得エラー: {favorites_result}")
+        favorite_ids, favorite_threads = [], []
+    else:
+        favorite_ids, favorite_threads = favorites_result
+    favorite_ids = set(favorite_ids)
 
     # サイドバー最下部から開く「自分のプロフィール」タブ（ページ遷移なしでメイン
     # コンテンツ内に表示する用）に必要な自己紹介・ポイント・投稿数。
@@ -3840,6 +3947,8 @@ async def index(request: Request):
         ),
         'current_member_json': json.dumps(current_member, ensure_ascii=False) if current_member else 'null',
         'market_equipped': market_equipped,
+        'favorite_ids': favorite_ids,
+        'favorite_threads': favorite_threads,
     })
 
     if is_new_user:
