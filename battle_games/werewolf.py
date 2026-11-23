@@ -10,6 +10,8 @@
   waiting(募集) → night(夜) → day(昼の議論) → vote(投票) → night → ... → end(終了)
   ・最初の夜は襲撃・護衛なし(占いだけ)
   ・投票が同数なら1回だけ決選投票、それも同数ならランダムで1人処刑
+  ・「投票しない(棄権)」も選べる。棄権は無効票扱いで、全員が棄権した場合はその日の処刑なし
+    (時間切れで未投票の人がいて有効票が0のときは、従来どおりランダムで1人処刑)
 
 ■ 役職(人数で自動決定。role_set() 参照)
   村人 / 人狼 / 占い師 / 騎士 / 霊媒師 / 狂人(人狼陣営だが占い結果は「人狼ではない」)
@@ -44,6 +46,7 @@ VOTE_SEC = 60
 NIGHT_MIN_SEC = 15          # 全員行動済みでも、これより早くは朝にしない(誰が行動したかの推測防止)
 DISCUSS_DEFAULT = 180
 DISCUSS_MIN, DISCUSS_MAX = 60, 300
+ABSTAIN = -1               # vote_target に入れる「棄権」の印(席番号は1以上)
 CHAT_MAX_LEN = 200
 CHAT_MIN_INTERVAL = 1.0     # 秒。連投防止
 ROOM_TTL_HOURS = 24         # これより長く更新の無い部屋は、部屋作成時にまとめて掃除する
@@ -340,21 +343,31 @@ async def _tally_votes(room, players) -> bool:
 
     counts = {}
     detail = []
+    abstained = 0
     for p in alive:
         t = p['vote_target']
         if t in by_seat:
             counts[t] = counts.get(t, 0) + 1
             detail.append(f"No.{p['seat']}→No.{t}")
+        elif t == ABSTAIN:
+            abstained += 1
+            detail.append(f"No.{p['seat']}→棄権")
     msgs = []
     if detail:
         msgs.append(_sys(code, '投票結果: ' + ' / '.join(detail)))
 
+    no_execution = False
     if counts:
         top = max(counts.values())
         tied = sorted(s for s, c in counts.items() if c == top)
+    elif abstained and all(p['vote_target'] == ABSTAIN for p in alive):
+        # 全員が明示的に棄権 → 処刑なし
+        tied = []
+        no_execution = True
+        msgs.append(_sys(code, '全員が投票を棄権したため、今日は処刑なしです。'))
     else:
         tied = sorted(candidates) if candidates else [p['seat'] for p in alive]
-        msgs.append(_sys(code, '誰も投票しなかったため、ランダムに処刑者を決めます。'))
+        msgs.append(_sys(code, '有効な投票がなかったため、ランダムに処刑者を決めます。'))
 
     if len(tied) > 1 and not room['revote'] and counts:
         names = '、'.join(f'No.{s}' for s in tied)
@@ -363,17 +376,20 @@ async def _tally_votes(room, players) -> bool:
                            candidates=json.dumps(tied), deadline=time.time() + VOTE_SEC)
         return await _tx([cas, _reset_actions_stmt(code)] + msgs, cas=True)
 
-    executed = by_seat[tied[0] if len(tied) == 1 else random.choice(tied)]
-    executed['alive'] = 0
-    stmts = [('UPDATE werewolf_players SET alive = 0 WHERE room_code = ? AND token = ?',
-              [code, executed['token']])]
-    msgs.append(_sys(code, f"No.{executed['seat']} {executed['name']}さんが処刑されました。"))
-    result = '人狼' if executed['role'] == 'werewolf' else '人狼ではない'
-    for m in players:
-        if m['alive'] and m['role'] == 'medium':
-            stmts.append(_note_stmt(code, m, f"{day_no}日目に処刑されたNo.{executed['seat']} {executed['name']}さんは【{result}】でした"))
+    stmts = []
+    winner = None
+    if not no_execution:
+        executed = by_seat[tied[0] if len(tied) == 1 else random.choice(tied)]
+        executed['alive'] = 0
+        stmts.append(('UPDATE werewolf_players SET alive = 0 WHERE room_code = ? AND token = ?',
+                      [code, executed['token']]))
+        msgs.append(_sys(code, f"No.{executed['seat']} {executed['name']}さんが処刑されました。"))
+        result = '人狼' if executed['role'] == 'werewolf' else '人狼ではない'
+        for m in players:
+            if m['alive'] and m['role'] == 'medium':
+                stmts.append(_note_stmt(code, m, f"{day_no}日目に処刑されたNo.{executed['seat']} {executed['name']}さんは【{result}】でした"))
+        winner = _winner(players)
 
-    winner = _winner(players)
     if winner:
         cas = _room_update(code, room['phase_no'], phase='end', status='finished', winner=winner,
                            deadline=None, revote=0, candidates=None)
@@ -773,13 +789,18 @@ async def _player_action(request: Request, code: str, column: str, phase: str, k
         return json_resp({'success': False, 'error': '死亡したプレイヤーは操作できません'}, 403)
 
     body = await _body(request)
-    try:
-        target = int(body.get('target'))
-    except (TypeError, ValueError):
-        return json_resp({'success': False, 'error': '対象が不正です'}, 400)
-    tp = next((p for p in players if p['seat'] == target), None)
-    if not tp or not tp['alive'] or tp['token'] == me['token']:
-        return json_resp({'success': False, 'error': '選べない相手です'}, 400)
+    if phase == 'vote' and body.get('abstain'):
+        # 「投票しない(棄権)」。対象の検証は不要
+        target = ABSTAIN
+        tp = None
+    else:
+        try:
+            target = int(body.get('target'))
+        except (TypeError, ValueError):
+            return json_resp({'success': False, 'error': '対象が不正です'}, 400)
+        tp = next((p for p in players if p['seat'] == target), None)
+        if not tp or not tp['alive'] or tp['token'] == me['token']:
+            return json_resp({'success': False, 'error': '選べない相手です'}, 400)
 
     if phase == 'night':
         first = room['day_no'] == 0
@@ -788,7 +809,7 @@ async def _player_action(request: Request, code: str, column: str, phase: str, k
             return json_resp({'success': False, 'error': 'あなたは今夜行動できません'}, 403)
         if role == 'werewolf' and tp['role'] == 'werewolf':
             return json_resp({'success': False, 'error': '仲間は襲撃できません'}, 400)
-    else:
+    elif target != ABSTAIN:
         if room['revote'] and target not in json.loads(room.get('candidates') or '[]'):
             return json_resp({'success': False, 'error': '決選投票の候補から選んでください'}, 400)
 
