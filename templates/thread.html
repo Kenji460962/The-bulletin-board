@@ -538,6 +538,29 @@
     .reply-image-clear { font-size: 11px; padding: 3px 8px; border-radius: 6px; cursor: pointer; white-space: nowrap;
         background: transparent; color: var(--text-muted); border: 1px solid var(--border-color); }
     .reply-image-clear:hover { color: var(--danger-color, #ef4444); border-color: var(--danger-color, #ef4444); }
+    .search-btn { border: 1px solid var(--border-color); background: none; color: inherit; border-radius: 6px;
+        padding: 3px 8px; font-size: 12px; cursor: pointer; line-height: 1.4; }
+    .search-btn:hover { background: rgba(127,127,127,.15); }
+    .search-btn svg, .dm-link svg { width: 18px; height: 18px; display: block; }
+    .search-btn { display: inline-flex; align-items: center; }
+    #search-panel { position: fixed; z-index: 2000; left: 8px; right: 8px; max-width: 560px; margin: 0 auto; top: 64px;
+        max-height: 72vh; display: flex; flex-direction: column; background: var(--bg-color); color: var(--text-main);
+        border: 1px solid var(--border-color); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.35); }
+    #search-panel[hidden] { display: none; }
+    #search-panel .sp-bar { display: flex; gap: 6px; padding: 8px; border-bottom: 1px solid var(--border-color); }
+    #search-panel .sp-bar input { flex: 1; min-width: 0; font-size: 14px; padding: 7px 10px; border-radius: 6px;
+        border: 1px solid var(--border-color); background: transparent; color: inherit; }
+    #search-panel .sp-close { border: none; background: none; color: inherit; font-size: 20px; cursor: pointer; padding: 0 8px; }
+    #search-panel .sp-status { font-size: 12px; color: var(--text-muted); padding: 6px 12px 0; min-height: 16px; }
+    #search-panel .sp-list { overflow-y: auto; padding: 4px 8px 8px; }
+    #search-panel .sp-item { display: block; width: 100%; text-align: left; background: none; border: none; color: inherit;
+        border-bottom: 1px solid var(--border-color); padding: 8px 4px; cursor: pointer; font-family: inherit; }
+    #search-panel .sp-item:hover { background: rgba(127,127,127,.15); }
+    #search-panel .sp-meta { font-size: 11px; color: var(--text-muted); margin-bottom: 2px; }
+    #search-panel .sp-body { font-size: 13px; line-height: 1.5; word-break: break-word; }
+    #search-panel mark { background: rgba(250, 204, 21, .45); color: inherit; border-radius: 2px; padding: 0 1px; }
+    #search-panel .sp-more { margin: 4px 8px 8px; padding: 6px; font-size: 12px; cursor: pointer; background: none;
+        color: inherit; border: 1px solid var(--border-color); border-radius: 6px; }
     </style>
 </head>
 <body>
@@ -561,8 +584,9 @@
                     <button type="button" id="mode-btn-view" class="mode-btn" style="border: none; padding: 4px 8px; cursor: pointer;">スレ閲覧</button>
                     <button type="button" id="mode-btn-realtime" class="mode-btn" style="border: none; padding: 4px 8px; cursor: pointer;">リアルタイム</button>
                 </div>
+                <button type="button" id="search-btn" class="search-btn" aria-label="このスレ内を検索" title="このスレ内を検索"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></button>
                 {% if current_member %}
-                <a href="/messages" class="dm-link" id="dm-link">✉️<span class="dm-badge" id="dm-badge" {% if not unread_dm_count %}style="display:none;"{% endif %}>{{ unread_dm_count }}</span></a>
+                <a href="/messages" class="dm-link" id="dm-link"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"/><polyline points="22 6 12 13 2 6"/></svg><span class="dm-badge" id="dm-badge" {% if not unread_dm_count %}style="display:none;"{% endif %}>{{ unread_dm_count }}</span></a>
                 {% endif %}
             </div>
             <button type="button" class="more-btn" data-kind="thread" data-id="{{ thread.id }}"
@@ -1262,6 +1286,136 @@
                 }
             });
         }
+
+        // ---- スレ内検索(過去レスもサーバー側で検索し、選ぶとそのレスまで読み込んで移動する) ----
+        (function initThreadSearch() {
+            const openBtn = document.getElementById('search-btn');
+            if (!openBtn || !container) return;
+            let panel = null, input = null, list = null, statusEl = null, moreBtn = null;
+            let timer = null, seq = 0, nextBefore = null;
+
+            function highlight(target, text, q) {
+                const lower = text.toLowerCase(), lq = q.toLowerCase();
+                let i = 0, pos;
+                while (lq && (pos = lower.indexOf(lq, i)) !== -1) {
+                    if (pos > i) target.appendChild(document.createTextNode(text.slice(i, pos)));
+                    const m = document.createElement('mark');
+                    m.textContent = text.slice(pos, pos + q.length);
+                    target.appendChild(m);
+                    i = pos + q.length;
+                }
+                if (i < text.length) target.appendChild(document.createTextNode(text.slice(i)));
+            }
+
+            async function jumpToReply(replyId) {
+                const find = () => container.querySelector(`[data-reply-id="${replyId}"]`);
+                let guard = 0;
+                // まだ読み込んでいない過去レスなら、そのレスが出るまで「もっと見る」を繰り返す
+                while (!find() && document.getElementById('load-older-btn') && guard++ < 40) {
+                    const wrap = document.getElementById('load-older-wrap');
+                    const beforeOldest = wrap ? wrap.getAttribute('data-oldest-loaded-id') : null;
+                    document.getElementById('load-older-btn').click();
+                    await new Promise(r => setTimeout(r, 100));
+                    while (loadingOlder) await new Promise(r => setTimeout(r, 100));
+                    const w2 = document.getElementById('load-older-wrap');
+                    if (w2 && w2.getAttribute('data-oldest-loaded-id') === beforeOldest) break;   // 読み込みが進まないときは打ち切る
+                }
+                const target = find();
+                if (!target) { alert('このレスを表示できませんでした。'); return; }
+                target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                target.style.background = 'rgba(56, 189, 248, 0.2)';
+                setTimeout(() => { target.style.background = ''; }, 1800);
+            }
+
+            function closePanel() { if (panel) panel.hidden = true; }
+
+            async function run(more) {
+                const q = input.value.trim();
+                if (!more) { nextBefore = null; list.textContent = ''; moreBtn.hidden = true; }
+                if (!q) { statusEl.textContent = ''; seq++; return; }
+                const my = ++seq;
+                statusEl.textContent = '検索中…';
+                try {
+                    let url = `/thread/${threadId}/search_replies?q=${encodeURIComponent(q)}`;
+                    if (more && nextBefore) url += `&before_id=${encodeURIComponent(nextBefore)}`;
+                    const res = await fetch(url, { cache: 'no-store' });
+                    if (my !== seq) return;
+                    if (res.status === 429) { setTimeout(() => { if (my === seq) run(more); }, 600); return; }
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok || !data.success) { statusEl.textContent = data.error || '検索に失敗しました。'; return; }
+                    for (const r of (data.results || [])) {
+                        const item = document.createElement('button');
+                        item.type = 'button';
+                        item.className = 'sp-item';
+                        const meta = document.createElement('div');
+                        meta.className = 'sp-meta';
+                        meta.textContent = `#${r.post_num}  ${r.author || ''}  ${r.date || ''}`;
+                        const body = document.createElement('div');
+                        body.className = 'sp-body';
+                        highlight(body, r.text || '', q);
+                        item.append(meta, body);
+                        item.addEventListener('click', () => {
+                            if (window.innerWidth < 700) closePanel();   // 狭い画面では結果を閉じて、レスを見せる
+                            jumpToReply(r.id);
+                        });
+                        list.appendChild(item);
+                    }
+                    nextBefore = data.next_before_id || null;
+                    moreBtn.hidden = !data.has_more;
+                    const n = list.children.length;
+                    statusEl.textContent = n ? `${n}件${data.has_more ? '以上' : ''}` : '見つかりませんでした。';
+                } catch (err) {
+                    if (my === seq) statusEl.textContent = '検索に失敗しました。';
+                }
+            }
+
+            function build() {
+                panel = document.createElement('div');
+                panel.id = 'search-panel';
+                panel.hidden = true;
+                const bar = document.createElement('div');
+                bar.className = 'sp-bar';
+                input = document.createElement('input');
+                input.type = 'search';
+                input.placeholder = 'このスレ内を検索（本文・名前）';
+                input.maxLength = 100;
+                input.autocomplete = 'off';
+                const close = document.createElement('button');
+                close.type = 'button';
+                close.className = 'sp-close';
+                close.textContent = '×';
+                close.setAttribute('aria-label', '閉じる');
+                bar.append(input, close);
+                statusEl = document.createElement('div');
+                statusEl.className = 'sp-status';
+                list = document.createElement('div');
+                list.className = 'sp-list';
+                moreBtn = document.createElement('button');
+                moreBtn.type = 'button';
+                moreBtn.className = 'sp-more';
+                moreBtn.textContent = 'さらに表示';
+                moreBtn.hidden = true;
+                panel.append(bar, statusEl, list, moreBtn);
+                document.body.appendChild(panel);
+                input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => run(false), 450); });
+                input.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter') { e.preventDefault(); clearTimeout(timer); run(false); }
+                    else if (e.key === 'Escape') closePanel();
+                });
+                close.addEventListener('click', closePanel);
+                moreBtn.addEventListener('click', () => run(true));
+            }
+
+            openBtn.addEventListener('click', () => {
+                if (!panel) build();
+                if (!panel.hidden) { closePanel(); return; }
+                const header = document.querySelector('.header-area');
+                panel.style.top = ((header ? header.getBoundingClientRect().bottom : 56) + 6) + 'px';
+                panel.hidden = false;
+                input.focus();
+                input.select();
+            });
+        })();
 
         // フォーム投稿（非同期処理）
         const bbsForm = document.getElementById('bbsForm');
