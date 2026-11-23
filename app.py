@@ -3926,6 +3926,83 @@ async def create_thread(request: Request):
 
 
 # --- 「もっと見る」用: 過去のレスを追加読み込みするAPI ---
+# =========================
+# スレ内検索: 画面にまだ読み込んでいない過去レスも含めて、サーバー側で検索する。
+#   ・本文と名前を部分一致で検索(新しいレスから順に SEARCH_LIMIT 件ずつ。続きは before_id で取得)
+#   ・本文は html.escape 済みで保存されているので、検索語も同じ形にして比べる
+#   ・連打で負荷をかけられないよう、同じ端末からは SEARCH_MIN_INTERVAL 秒に1回まで
+#   ・サイレントBANで保存されなかった書き込みは、当然ここにも出ない
+# =========================
+SEARCH_LIMIT = 30
+SEARCH_MAX_LEN = 100
+SEARCH_MIN_INTERVAL = 0.4
+_SEARCH_LAST = {}
+
+
+def _search_snippet(content, q, width=50):
+    text = html.unescape(re.sub(r'<[^>]+>', ' ', str(content or '')))
+    text = re.sub(r'\s+', ' ', text).strip()
+    pos = text.lower().find(q.lower())
+    if pos < 0:
+        return text[:width * 2] + ('…' if len(text) > width * 2 else '')
+    start, end = max(0, pos - width), min(len(text), pos + len(q) + width)
+    return ('…' if start > 0 else '') + text[start:end] + ('…' if end < len(text) else '')
+
+
+@app.get('/thread/{thread_id}/search_replies')
+async def search_replies(request: Request, thread_id: int):
+    client_ip = get_client_ip(request)
+    if await is_banned_request(request, client_ip):
+        return json_resp({"success": False, "error": "Banned"}, 403)
+
+    q = (request.query_params.get('q') or '').strip()[:SEARCH_MAX_LEN]
+    if not q:
+        return {"success": True, "results": [], "has_more": False, "next_before_id": None}
+    try:
+        before_id = int(request.query_params.get('before_id')) if request.query_params.get('before_id') else None
+    except (TypeError, ValueError):
+        before_id = None
+
+    # 連打対策。共有IP(プロキシ・携帯回線)の人を巻き込まないよう、cookieがあればcookie単位で数える
+    tok = request.cookies.get('user_bbs_token')
+    rl_key = tok if _valid_token(tok) else client_ip
+    now = time.time()
+    if now - _SEARCH_LAST.get(rl_key, 0) < SEARCH_MIN_INTERVAL:
+        return json_resp({"success": False, "error": "検索が速すぎます。少し待ってください。"}, 429)
+    if len(_SEARCH_LAST) > 5000:
+        _SEARCH_LAST.clear()
+    _SEARCH_LAST[rl_key] = now
+
+    # LIKE の特殊文字(% _)はそのままの文字として検索する(エスケープ文字は '!')
+    esc = html.escape(q).replace('!', '!!').replace('%', '!%').replace('_', '!_')
+    pat = f'%{esc}%'
+    try:
+        rows = await execute_query(
+            "SELECT r.id, r.author, r.content, r.date, "
+            "(SELECT COUNT(*) FROM replies x WHERE x.thread_id = r.thread_id AND x.id <= r.id) AS post_num "
+            "FROM replies r "
+            "WHERE r.thread_id = ? AND (? IS NULL OR r.id < ?) "
+            "AND (r.content LIKE ? ESCAPE '!' OR r.author LIKE ? ESCAPE '!') "
+            "AND r.content != ? "
+            "ORDER BY r.id DESC LIMIT ?",
+            [thread_id, before_id, before_id, pat, pat, _HOT_RETRACTED, SEARCH_LIMIT + 1]) or []
+    except Exception as e:
+        print(f"スレ内検索エラー: {e}")
+        return json_resp({"success": False, "error": "検索に失敗しました。"}, 500)
+
+    has_more = len(rows) > SEARCH_LIMIT
+    rows = rows[:SEARCH_LIMIT]
+    results = [{
+        'id': r['id'],
+        'post_num': r['post_num'],
+        'author': html.unescape(r.get('author') or ''),
+        'date': _to_jst_string(r.get('date')),
+        'text': _search_snippet(r.get('content'), q),
+    } for r in rows]
+    return {"success": True, "results": results, "has_more": has_more,
+            "next_before_id": rows[-1]['id'] if rows and has_more else None}
+
+
 @app.get('/thread/{thread_id}/get_older_replies')
 async def get_older_replies(request: Request, thread_id: int):
     client_ip = get_client_ip(request)
