@@ -168,7 +168,10 @@
         .sidebar {
             width: var(--sidebar-w);
             flex: 0 0 var(--sidebar-w);
-            background: transparent;
+            /* 背景写真の上でも文字が読めるよう、ごく薄い下地を敷く */
+            background: color-mix(in srgb, var(--card-bg) 28%, transparent);
+            -webkit-backdrop-filter: blur(4px);
+            backdrop-filter: blur(4px);
             border-right: 1px solid var(--card-border);
             height: 100vh;
             position: sticky;
@@ -274,7 +277,7 @@
         .side-section-label {
             font-size: calc(11px * var(--fs-scale, 1));
             font-weight: 700;
-            color: var(--text-faint);
+            color: var(--text-muted);
             text-transform: uppercase;
             letter-spacing: 0.03em;
             padding: 14px 8px 6px;
@@ -286,7 +289,7 @@
             display: flex; align-items: center; gap: 14px;
             background: transparent;
             border: none;
-            color: var(--text-muted);
+            color: var(--text);
             font-family: inherit;
             font-size: calc(15.5px * var(--fs-scale, 1));
             font-weight: 600;
@@ -318,10 +321,10 @@
             user-select: none;
         }
         .side-collapsible-head span.label {
-            font-size: calc(11px * var(--fs-scale, 1)); font-weight: 700; color: var(--text-faint);
+            font-size: calc(11px * var(--fs-scale, 1)); font-weight: 700; color: var(--text-muted);
             text-transform: uppercase; letter-spacing: 0.03em;
         }
-        .side-collapsible-head .chev { color: var(--text-faint); font-size: calc(11px * var(--fs-scale, 1)); transition: transform 0.15s ease; }
+        .side-collapsible-head .chev { color: var(--text-muted); font-size: calc(11px * var(--fs-scale, 1)); transition: transform 0.15s ease; }
         .side-collapsible-head.collapsed .chev { transform: rotate(-90deg); }
         .side-collapsible-body { display: flex; flex-direction: column; gap: 1px; }
         .side-collapsible-body.collapsed { display: none; }
