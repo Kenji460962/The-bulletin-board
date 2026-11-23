@@ -236,6 +236,7 @@
                     <div class="row" style="margin-top:8px">
                         <button id="startBtn" hidden>ゲーム開始</button>
                         <button id="skipBtn" class="ghost" hidden>議論を終える</button>
+                        <button id="abstainBtn" class="ghost" hidden>投票しない(棄権)</button>
                     </div>
                     <div class="err" id="actErr"></div>
                 </div>
@@ -330,6 +331,12 @@ function initRoom(){
   };
   $('skipBtn').onclick = async () => {
     const j = await post('/werewolf/'+ROOM_CODE+'/skip');
+    if(!j.success) $('actErr').textContent = j.error || '';
+    poll();
+  };
+  $('abstainBtn').onclick = async () => {
+    $('actErr').textContent = '';
+    const j = await post('/werewolf/'+ROOM_CODE+'/vote', {abstain: true});
     if(!j.success) $('actErr').textContent = j.error || '';
     poll();
   };
@@ -438,6 +445,14 @@ function render(j){
   const canSkip = playing && me && me.alive && room.phase === 'day';
   $('skipBtn').hidden = !canSkip;
   if(canSkip){ $('skipBtn').disabled = me.ready; $('skipBtn').textContent = me.ready ? '議論終了を表明済み' : '議論を終える'; }
+
+  const canAbstain = playing && me && me.alive && room.phase === 'vote';
+  $('abstainBtn').hidden = !canAbstain;
+  if(canAbstain){
+    const ab = me.vote_target === -1;
+    $('abstainBtn').className = ab ? 'sel' : 'ghost';
+    $('abstainBtn').textContent = ab ? '✓ 投票しない(棄権)を選択中' : '投票しない(棄権)';
+  }
 
   // チャット
   appendMessages(j.messages);
