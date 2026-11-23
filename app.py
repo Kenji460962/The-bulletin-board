@@ -246,6 +246,18 @@ async def _ensure_ban_schema():
         if scols and 'expires_at' not in scols:
             await conn.execute("ALTER TABLE shadow_bans ADD COLUMN expires_at TEXT")
         # 登録時の端末情報(同じ端末からの量産登録を数える・あとから追うため)と、試用期間の判定に使う索引
+        # 在室(active_users)に直近のIPを持たせる(管理画面の閲覧用)。テーブルがあって列が無いときだけ追加する
+        global ACTIVE_USERS_HAS_IP
+        cur = await conn.execute("PRAGMA table_info(active_users)")
+        acols = [r[1] for r in await cur.fetchall()]
+        await cur.close()
+        if acols and 'ip' not in acols:
+            try:
+                await conn.execute("ALTER TABLE active_users ADD COLUMN ip TEXT")
+                acols.append('ip')
+            except Exception as e:
+                print(f"active_users.ip 追加エラー: {e}")
+        ACTIVE_USERS_HAS_IP = 'ip' in acols
         for ddl in (
             "ALTER TABLE users ADD COLUMN reg_ip TEXT",
             "ALTER TABLE users ADD COLUMN reg_token TEXT",
@@ -254,6 +266,8 @@ async def _ensure_ban_schema():
             "CREATE INDEX IF NOT EXISTS idx_users_reg_dev ON users(reg_dev)",
             "CREATE INDEX IF NOT EXISTS idx_users_reg_ip ON users(reg_ip)",
             "CREATE INDEX IF NOT EXISTS idx_replies_poster ON replies(poster_public_id)",
+            "CREATE INDEX IF NOT EXISTS idx_replies_vtoken ON replies(visitor_token)",
+            "CREATE INDEX IF NOT EXISTS idx_replies_vdev ON replies(visitor_dev)",
         ):
             try:
                 await conn.execute(ddl)
@@ -1663,16 +1677,29 @@ def _shadow_keys(token, dev_token, public_id):
     return ks
 
 
-async def _shadow_add(keys, reason, days=None, expires_at=None):
-    """days を指定すると、その日数でBANが自動的に切れる(自動サイレントBANの誤爆対策)。指定なしは無期限。"""
+async def _shadow_add(keys, reason, days=None, expires_at=None, auto=False, cascade=False):
+    """days を指定すると、その日数でBANが自動的に切れる(自動サイレントBANの誤爆対策)。指定なしは無期限。
+    auto=True(自動BAN・紐づけ)のときは、すでにある無期限BAN(管理者が手動で付けたもの)を期限つきに上書きしない。"""
     now = datetime.utcnow()
     if expires_at is None and days:
         expires_at = (now + timedelta(days=days)).isoformat()
     for k in keys:
-        await execute_query(
-            "INSERT OR REPLACE INTO shadow_bans (shadow_key, reason, banned_at, expires_at) VALUES (?, ?, ?, ?)",
-            [k, reason, now.isoformat(), expires_at])
+        if auto:
+            await execute_query(
+                "INSERT OR IGNORE INTO shadow_bans (shadow_key, reason, banned_at, expires_at) VALUES (?, ?, ?, ?)",
+                [k, reason, now.isoformat(), expires_at])
+            # 期限つきの既存BANだけ更新(無期限は触らない)
+            await execute_query(
+                "UPDATE shadow_bans SET reason = ?, banned_at = ?, expires_at = ? "
+                "WHERE shadow_key = ? AND expires_at IS NOT NULL",
+                [reason, now.isoformat(), expires_at, k])
+        else:
+            await execute_query(
+                "INSERT OR REPLACE INTO shadow_bans (shadow_key, reason, banned_at, expires_at) VALUES (?, ?, ?, ?)",
+                [k, reason, now.isoformat(), expires_at])
     _SHADOW_CACHE.clear()
+    if cascade:
+        _spawn(_shadow_cascade(keys, reason, expires_at))
 
 
 async def is_shadow_banned(token, dev_token, public_id) -> bool:
@@ -1698,11 +1725,79 @@ async def is_shadow_banned(token, dev_token, public_id) -> bool:
         missing = [k for k in ks if k not in have]
         if missing:
             exp = None if any(r.get('expires_at') is None for r in rows) else max(r['expires_at'] for r in rows)
-            asyncio.create_task(_shadow_add(missing, 'linked', expires_at=exp))
+            asyncio.create_task(_shadow_add(missing, 'linked', expires_at=exp, auto=True))
     if len(_SHADOW_CACHE) > 5000:
         _SHADOW_CACHE.clear()
     _SHADOW_CACHE[ck] = (hit, now)
     return hit
+
+
+# ---------------------------------------------------------------------
+# 連鎖サイレントBAN: BANした端末(cookie)と「つながっている」会員も、まとめてサイレントBANにする。
+#   つながり: ①その端末で登録された会員(users.reg_token / reg_dev)
+#             ②その端末から書き込んだことがある会員(replies.visitor_token / visitor_dev の poster_public_id)  ← 古い会員もここで拾う
+#   巻き込みへの備え:
+#     ・1段階だけ。連鎖した会員のさらに先(その人の別の端末など)には広げない
+#     ・つながる会員が CASCADE_MAX_MEMBERS 人を超えたら、共有PC(学校・ネットカフェ等)の疑いがあるので連鎖しない
+#     ・スタッフは対象外 / 連鎖分は最長 CASCADE_DAYS 日で自動的に切れる / 手動の無期限BANは上書きしない
+#     ・理由は 'cascade:元の理由' として残るので、管理画面(/admin/shadow_bans)で見分けて個別に解除できる
+# ---------------------------------------------------------------------
+CASCADE_MAX_MEMBERS = 15
+CASCADE_DAYS = 14
+_BG_TASKS = set()
+
+
+def _spawn(coro):
+    t = asyncio.create_task(coro)
+    _BG_TASKS.add(t)
+    t.add_done_callback(_BG_TASKS.discard)
+
+
+async def _shadow_cascade(keys, reason, expires_at=None):
+    try:
+        tokens = [k[2:] for k in keys if k.startswith('t:')]
+        devs = [k[2:] for k in keys if k.startswith('d:')]
+        own = {k[2:] for k in keys if k.startswith('m:')}
+        if not tokens and not devs:
+            return
+
+        def clause(col_t, col_d):
+            parts, ps = [], []
+            if tokens:
+                parts.append(f"{col_t} IN ({','.join('?' * len(tokens))})")
+                ps += tokens
+            if devs:
+                parts.append(f"{col_d} IN ({','.join('?' * len(devs))})")
+                ps += devs
+            return '(' + ' OR '.join(parts) + ')', ps
+
+        cu, pu = clause('reg_token', 'reg_dev')
+        cr, pr = clause('visitor_token', 'visitor_dev')
+        rows = await execute_query(
+            f"SELECT public_id AS pid FROM users WHERE public_id IS NOT NULL AND {cu} "
+            f"UNION SELECT poster_public_id FROM replies WHERE poster_public_id IS NOT NULL AND {cr}",
+            pu + pr) or []
+        related = {next(iter(r.values())) for r in rows} - own - {'STAFF'}
+        if not related:
+            return
+        if len(related) > CASCADE_MAX_MEMBERS:
+            print(f"[連鎖サイレントBAN] 共有端末の疑いで中止: 関連会員{len(related)}人 reason={reason}")
+            return
+        # スタッフは巻き込まない
+        ph = ",".join("?" * len(related))
+        staff = await execute_query(
+            f"SELECT public_id, role FROM users WHERE public_id IN ({ph})", list(related)) or []
+        for u in staff:
+            if u.get('role') and u.get('role') != 'user':
+                related.discard(u['public_id'])
+        if not related:
+            return
+        cap = (datetime.utcnow() + timedelta(days=CASCADE_DAYS)).isoformat()
+        exp = min(cap, expires_at) if expires_at else cap
+        await _shadow_add([f'm:{p}' for p in sorted(related)], f'cascade:{reason}', expires_at=exp, auto=True)
+        print(f"[連鎖サイレントBAN] reason={reason} members={len(related)}")
+    except Exception as e:
+        print(f"連鎖サイレントBANエラー: {e}")
 
 
 async def _shadow_post_response(request, thread_id, author_input, content, user_id, poster_public_id):
@@ -1823,7 +1918,7 @@ async def _maybe_auto_shadow(request: Request, flood, poster_public_id, seasoned
     ks = _shadow_keys(request.cookies.get('user_bbs_token'), request.cookies.get(BAN_DEV_COOKIE), poster_public_id)
     if not ks:
         return False
-    await _shadow_add(ks, f'auto:{flood.reason}', days=days)
+    await _shadow_add(ks, f'auto:{flood.reason}', days=days, auto=True, cascade=True)
     print(f"[自動サイレントBAN] reason={flood.reason} days={days} keys={len(ks)}")
     return True
 
@@ -1849,6 +1944,53 @@ async def _register_rate_exceeded(request: Request, ip) -> bool:
     except Exception as e:
         print(f"登録数の確認エラー: {e}")
     return False
+
+
+# ---------------------------------------------------------------------
+# 通報による自動サイレントBAN: 「荒らし」の通報が、別々の会員から一定数たまった書き込みの投稿者をサイレントBANにする。
+#   誤爆・組織的な通報(ブリガディング)への備え:
+#     ・通報者は会員のみ(/api/report の仕様)。登録から REPORT_REPORTER_MIN_AGE 以上たった会員の通報だけ数える
+#     ・同じ端末で作られた会員の通報は1人として数える(アカウント量産による水増しを防ぐ)
+#     ・投稿者本人・本人と同じ端末で登録された会員の通報は数えない
+#     ・管理者が却下した通報は数えない / スタッフは対象外
+#     ・BANは REPORT_SHADOW_DAYS 日で自動的に切れる。管理画面の通報は未対応のまま残るので、運営が確認・解除できる
+# ---------------------------------------------------------------------
+REPORT_TROLL_THRESHOLD = 3        # 何人の会員から通報されたらBANにするか
+REPORT_WINDOW = '-1 day'          # この期間内の通報だけ数える(SQLiteのdatetime修飾子)
+REPORT_REPORTER_MIN_AGE = '-1 day'   # 通報者のアカウントがこれより前に作られていること
+REPORT_SHADOW_DAYS = 3
+
+
+async def _auto_shadow_from_reports(reply_id) -> bool:
+    rows = await execute_query(
+        "SELECT poster_public_id, visitor_token, visitor_dev, role, user_id FROM replies WHERE id = ?", [reply_id])
+    if not rows:
+        return False
+    p = rows[0]
+    if p.get('role') or p.get('user_id') == 'STAFF':
+        return False
+    keys = _shadow_keys(p.get('visitor_token'), p.get('visitor_dev'), p.get('poster_public_id'))
+    if not keys:
+        return False
+    res = await execute_query(
+        "SELECT COUNT(DISTINCT COALESCE(u.reg_dev, u.reg_token, 'u' || u.id)) AS cnt "
+        "FROM reports r "
+        "JOIN replies p ON p.id = CAST(r.target_id AS INTEGER) "
+        "JOIN users u ON u.id = r.reporter_id "
+        "WHERE r.target_type = 'reply' AND r.reason = 'troll' AND r.status != 'rejected' "
+        f"AND r.created_at > datetime('now', '{REPORT_WINDOW}') "
+        f"AND u.created_at < datetime('now', '{REPORT_REPORTER_MIN_AGE}') "
+        "AND (p.visitor_token = ? OR p.visitor_dev = ? OR p.poster_public_id = ?) "
+        "AND (u.public_id IS NULL OR u.public_id != COALESCE(?, '')) "
+        "AND (u.reg_token IS NULL OR u.reg_token != COALESCE(?, '')) "
+        "AND (u.reg_dev IS NULL OR u.reg_dev != COALESCE(?, ''))",
+        [p.get('visitor_token'), p.get('visitor_dev'), p.get('poster_public_id'),
+         p.get('poster_public_id'), p.get('visitor_token'), p.get('visitor_dev')])
+    if not res or (res[0].get('cnt') or 0) < REPORT_TROLL_THRESHOLD:
+        return False
+    await _shadow_add(keys, f'report:troll(reply={reply_id})', days=REPORT_SHADOW_DAYS, auto=True, cascade=True)
+    print(f"[通報による自動サイレントBAN] reply={reply_id} reporters={res[0]['cnt']} days={REPORT_SHADOW_DAYS}")
+    return True
 
 
 def _set_id_cookies(response, request: Request, cookies: dict):
@@ -2711,6 +2853,9 @@ def _lobby_presence_snapshot(me_key: Optional[str] = None) -> dict:
     }
 
 
+ACTIVE_USERS_HAS_IP = False   # _ensure_ban_schema が起動時に設定する
+
+
 async def update_and_get_user_counts(current_token, location, request=None):
     if location == "lobby" and request is not None:
         # 人数は在室者の記録から数える(誰がいるかの一覧と、人数が必ず一致する)。DBへの書き込み・集計も不要になる
@@ -2726,11 +2871,21 @@ async def update_and_get_user_counts(current_token, location, request=None):
         VALUES (?, ?, ?) 
         ON CONFLICT(token) DO UPDATE SET location=excluded.location, last_seen=excluded.last_seen
         """
+        upsert_params = [current_token, location, now.isoformat()]
+        if ACTIVE_USERS_HAS_IP and request is not None:
+            # 管理画面で「いまいる人の直近のIP」を見られるように記録する。
+            # 在室の記録は2分で消える(下の掃除)ので、IPもその間しか残らない。
+            sql_upsert = """
+            INSERT INTO active_users (token, location, last_seen, ip) 
+            VALUES (?, ?, ?, ?) 
+            ON CONFLICT(token) DO UPDATE SET location=excluded.location, last_seen=excluded.last_seen, ip=excluded.ip
+            """
+            upsert_params.append(get_client_ip(request))
         # 自分の在室情報の書き込みはレスポンスをブロックしない。
         # D1へのHTTP往復が1回増えるだけでページ表示が体感で遅くなるため、
         # バックグラウンドで実行し、結果を待たずに人数取得へ進む
         # （カウントが自分の分だけ1人分ズレることがあるが表示上は無害）。
-        asyncio.create_task(execute_query(sql_upsert, [current_token, location, now.isoformat()]))
+        asyncio.create_task(execute_query(sql_upsert, upsert_params))
 
     sql_count = "SELECT COUNT(*) as cnt FROM active_users WHERE location = ? AND last_seen >= ?"
     res = await execute_query(sql_count, [location, cutoff])
@@ -4330,7 +4485,7 @@ async def thread_view(request: Request, thread_id: int):
     location_key = f"thread_{thread_id}"
     # 閲覧人数更新・ログイン中会員情報・未読DM件数も互いに依存しないので並列化する
     active_count, current_member, unread_dm_count = await asyncio.gather(
-        update_and_get_user_counts(user_token, location_key),
+        update_and_get_user_counts(user_token, location_key, request),
         get_current_member(request),
         get_unread_dm_count(request),
     )
@@ -4787,7 +4942,7 @@ async def shadow_ban_user(request: Request, thread_id: int, reply_id: int):
     if status == 'protected':
         return text_resp("スタッフはサイレントBANできません。", 403)
     if keys:
-        await _shadow_add(keys, f'reply_id={reply_id}')
+        await _shadow_add(keys, f'reply_id={reply_id}', cascade=True)
     return RedirectResponse(url=request.headers.get('referer') or '/', status_code=303)
 
 
@@ -4798,8 +4953,57 @@ async def shadow_unban_user(request: Request, thread_id: int, reply_id: int):
     _, keys = await _shadow_target_keys(reply_id)
     for k in keys:
         await execute_query("DELETE FROM shadow_bans WHERE shadow_key = ?", [k])
+    # この書き込みでの手動BANから連鎖した分も一緒に解除する
+    await execute_query("DELETE FROM shadow_bans WHERE reason = ?", [f'cascade:reply_id={reply_id}'])
     _SHADOW_CACHE.clear()
     return RedirectResponse(url=request.headers.get('referer') or '/', status_code=303)
+
+
+@app.get('/admin/shadow_bans')
+async def admin_shadow_bans(request: Request):
+    """現在有効なサイレントBANの一覧。連鎖・自動・通報で付いたものも、ここから個別に解除できる。"""
+    if not can_manage_board(request):
+        return error_page("権限がありません。", 403)
+    rows = await execute_query(
+        "SELECT shadow_key, reason, banned_at, expires_at FROM shadow_bans "
+        "WHERE expires_at IS NULL OR expires_at > ? ORDER BY banned_at DESC LIMIT 300",
+        [datetime.utcnow().isoformat()]) or []
+    trs = []
+    for r in rows:
+        key = r['shadow_key']
+        kind = {'t': 'cookie', 'd': '端末', 'm': '会員'}.get(key[:1], '?')
+        shown = key[2:] if key[:1] == 'm' else key[2:10] + '…'
+        trs.append(
+            "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td>"
+            "<td><form method='post' action='/admin/shadow_bans/delete'>"
+            "<input type='hidden' name='key' value='%s'><button>解除</button></form></td></tr>" % (
+                kind, html.escape(shown), html.escape(r.get('reason') or ''),
+                html.escape(_to_jst_string(r.get('banned_at'))),
+                html.escape(_to_jst_string(r.get('expires_at')) or '無期限'),
+                html.escape(key, quote=True)))
+    page = (
+        "<!doctype html><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+        "<title>サイレントBAN一覧</title>"
+        "<style>body{font-family:sans-serif;margin:16px}table{border-collapse:collapse}"
+        "td,th{border:1px solid #ccc;padding:6px 10px;font-size:13px}button{cursor:pointer}</style>"
+        "<h1 style='font-size:18px'>サイレントBAN一覧(日本時間)</h1>"
+        "<p style='font-size:13px'>理由が <b>cascade:</b> で始まるものは、同じ端末でつながっていた会員への連鎖BANです。"
+        "誤って巻き込んだ場合はここから解除してください。</p>"
+        "<table><tr><th>種類</th><th>識別子</th><th>理由</th><th>開始</th><th>期限</th><th></th></tr>%s</table>"
+        % ("".join(trs) or "<tr><td colspan='6'>有効なサイレントBANはありません。</td></tr>"))
+    return HTMLResponse(page)
+
+
+@app.post('/admin/shadow_bans/delete')
+async def admin_shadow_bans_delete(request: Request):
+    if not can_manage_board(request):
+        return text_resp("権限がありません", 403)
+    form = await request.form()
+    key = (form.get('key') or '').strip()
+    if key:
+        await execute_query("DELETE FROM shadow_bans WHERE shadow_key = ?", [key])
+        _SHADOW_CACHE.clear()
+    return RedirectResponse(url='/admin/shadow_bans', status_code=303)
 
 
 @app.post('/ban_thread_owner/{thread_id}')
@@ -5002,6 +5206,7 @@ REPORT_REASONS = {
     'sexual': '性的・わいせつな内容',
     'violence': '暴力的・危険な内容',
     'personal_info': '個人情報の晒し',
+    'troll': '荒らし・連投',
     'other': 'その他',
 }
 
@@ -6713,6 +6918,13 @@ async def api_report(request: Request):
     except Exception as e:
         print(f"通報登録エラー: {e}")
         return json_resp({"success": False, "error": "通報の送信に失敗しました。"}, 500)
+
+    # 「荒らし」の通報が一定数たまったら、通報者には何も知らせずにサイレントBAN(失敗しても通報自体は成功扱い)
+    if target_type == 'reply' and reason == 'troll':
+        try:
+            await _auto_shadow_from_reports(int(target_id))
+        except Exception as e:
+            print(f"通報による自動BANの判定エラー: {e}")
 
     return json_resp({"success": True})
 
