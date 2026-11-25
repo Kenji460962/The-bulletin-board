@@ -889,6 +889,7 @@
             color: var(--text);
         }
         .lobby-title .accent { color: var(--primary); }
+        .nobreak { white-space: nowrap; }   /* talk-ch がハイフンで折り返されないように */
         /* ---- ロビー：Welcomeヘッダー ---- */
         .lobby-hero-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
         .lobby-hero-text { flex: 1 1 auto; min-width: 0; }
@@ -1243,8 +1244,8 @@
 .cf-confirm-ok{background:var(--primary,#2563EB);color:#fff;border:1px solid var(--primary,#2563EB)}
 .cf-confirm-ok:disabled{opacity:.5;cursor:not-allowed}
 </style>
-<link rel="stylesheet" href="/static/season.css?v=20261125e">
-<script src="/static/season.js?v=20261125e"></script>
+<link rel="stylesheet" href="/static/season.css?v=20261125f">
+<script src="/static/season.js?v=20261125f"></script>
 </head>
 <body>
 
@@ -1259,7 +1260,7 @@
             <div class="brand-block">
                 <p class="brand-name">
                     <img src="{{ url_for('static', path='favicon.webp') }}" alt="talk-ch">
-                    <span>talk<span class="accent">-ch</span></span>
+                    <span class="nobreak">talk<span class="accent">-ch</span></span>
                 </p>
                 <div class="brand-sub">Christmas is just around the corner!🎄</div>
             </div>
@@ -1400,7 +1401,7 @@
                         <div class="glass-panel lobby-hero">
                             <div class="lobby-hero-head">
                                 <div class="lobby-hero-text">
-                                    <h1 class="lobby-title">Welcome to talk<span class="accent">-ch</span></h1>
+                                    <h1 class="lobby-title">Welcome to <span class="nobreak">talk<span class="accent">-ch</span></span></h1>
                                     <p class="lobby-desc">
                                         ルールを守って、自由に書き込んでください。みんなで楽しく話せる掲示板です。
                                     </p>
@@ -1701,7 +1702,7 @@
                     <!-- 使い方タブ -->
                     <div id="guide-tab" class="content-section">
                         <div class="glass-panel lobby-hero">
-                            <h1 class="lobby-title" style="font-size: 20px;">talk<span class="accent">-ch</span> の使い方ガイド</h1>
+                            <h1 class="lobby-title" style="font-size: 20px;"><span class="nobreak">talk<span class="accent">-ch</span></span> の使い方ガイド</h1>
                             <p class="lobby-desc">
                                 トークちゃんねるへようこそ！初めての方でも安心して楽しめる基本的な使い方をご案内します。
                             </p>
@@ -2153,7 +2154,7 @@
 
             <!-- 5. フッター（常に最後に全幅で表示） -->
             <div class="site-footer">
-                <div class="site-footer-copy"><strong>talk-ch</strong> © {{ current_year }} トークちゃんねる All rights reserved.</div>
+                <div class="site-footer-copy"><strong class="nobreak">talk-ch</strong> © {{ current_year }} トークちゃんねる All rights reserved.</div>
                 <div class="site-footer-links">
                     <a href="{{ url_for('roles') }}" target="_blank">役職一覧</a>
                     <a href="{{ url_for('privacy') }}" target="_blank">利用規約・プライバシー</a>
