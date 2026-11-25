@@ -8,7 +8,7 @@
 
 ■ フェーズ
   waiting(募集) → night(夜) → day(昼の議論) → vote(投票) → night → ... → end(終了)
-  ・最初の夜は襲撃・護衛なし(占いだけ)
+  ・最初の夜は、部屋作成時の設定(first_attack)で「襲撃なし(占いだけ)」か「襲撃・護衛あり」を選べる(既定: なし)
   ・投票が同数なら1回だけ決選投票、それも同数ならランダムで1人処刑
   ・「投票しない(棄権)」も選べる。棄権は無効票扱いで、全員が棄権した場合はその日の処刑なし
     (時間切れで未投票の人がいて有効票が0のときは、従来どおりランダムで1人処刑)
@@ -106,6 +106,7 @@ async def ensure_schema():
                 day_no      INTEGER NOT NULL DEFAULT 0,
                 deadline    REAL,
                 discuss_sec INTEGER NOT NULL DEFAULT 180,
+                first_attack INTEGER NOT NULL DEFAULT 0,
                 revote      INTEGER NOT NULL DEFAULT 0,
                 candidates  TEXT,
                 winner      TEXT,
@@ -141,6 +142,16 @@ async def ensure_schema():
             )''')
         await conn.execute('CREATE INDEX IF NOT EXISTS idx_ww_msg_room ON werewolf_messages (room_code, id)')
         await conn.commit()
+        # 既存DBへの first_attack カラム追加(既に有れば何もしない)
+        try:
+            cur = await conn.execute('PRAGMA table_info(werewolf_rooms)')
+            cols = [r[1] for r in await cur.fetchall()]
+            await cur.close()
+            if cols and 'first_attack' not in cols:
+                await conn.execute('ALTER TABLE werewolf_rooms ADD COLUMN first_attack INTEGER NOT NULL DEFAULT 0')
+                await conn.commit()
+        except Exception as e:
+            print(f'werewolf_rooms.first_attack 追加エラー: {e}')
 
 
 async def _tx(stmts, cas=False) -> bool:
@@ -215,14 +226,23 @@ def _team(role: str) -> str:
 # =========================
 # 進行エンジン
 # =========================
+def _has_attack(room) -> bool:
+    """この夜に襲撃・護衛があるか。2夜目以降は常に有り、最初の夜は部屋の設定次第。"""
+    return room['day_no'] > 0 or bool(room.get('first_attack'))
+
+
+def _night_sec(room) -> int:
+    return NIGHT_SEC if _has_attack(room) else NIGHT_FIRST_SEC
+
+
 def _night_actors(room, players):
     """この夜に行動が必要な生存者。"""
-    first = room['day_no'] == 0
+    attack = _has_attack(room)
     actors = []
     for p in players:
         if not p['alive']:
             continue
-        if p['role'] == 'seer' or (not first and p['role'] in ('werewolf', 'knight')):
+        if p['role'] == 'seer' or (attack and p['role'] in ('werewolf', 'knight')):
             actors.append(p)
     return actors
 
@@ -286,9 +306,9 @@ async def _resolve_night(room, players) -> bool:
         note_stmts.append(_note_stmt(
             code, seer, f"第{day_no + 1}夜の占い: No.{t['seat']} {t['name']}さんは【{result}】"))
 
-    # 襲撃(最初の夜は無し)
+    # 襲撃(最初の夜は、部屋の設定で有効なときだけ)
     victim = None
-    if day_no > 0:
+    if _has_attack(room):
         votes = [p['action_target'] for p in players
                  if p['alive'] and p['role'] == 'werewolf' and p['action_target'] in by_seat]
         if votes:
@@ -415,7 +435,7 @@ async def _step(room, players) -> bool:
 
     if phase == 'night':
         actors = _night_actors(room, players)
-        dur = NIGHT_FIRST_SEC if room['day_no'] == 0 else NIGHT_SEC
+        dur = _night_sec(room)
         all_done = all(p['action_target'] is not None for p in actors)
         early_ok = now >= deadline - dur + NIGHT_MIN_SEC
         if now >= deadline or (all_done and early_ok):
@@ -520,7 +540,7 @@ async def werewolf_lobby(request: Request):
 async def werewolf_rooms(request: Request):
     cutoff = (datetime.utcnow() - timedelta(hours=LIST_WINDOW_HOURS)).isoformat()
     rows = await execute_query(
-        '''SELECT r.room_code, r.status, r.discuss_sec, r.day_no,
+        '''SELECT r.room_code, r.status, r.discuss_sec, r.day_no, r.first_attack,
                   (SELECT COUNT(*) FROM werewolf_players p WHERE p.room_code = r.room_code) AS cnt,
                   (SELECT name FROM werewolf_players p WHERE p.room_code = r.room_code
                       AND p.token = r.host_token) AS host_name
@@ -531,6 +551,7 @@ async def werewolf_rooms(request: Request):
         'room_code': r['room_code'], 'status': r['status'], 'count': r['cnt'],
         'max': MAX_PLAYERS, 'host_name': r['host_name'] or '名無しさん',
         'discuss_sec': r['discuss_sec'], 'day_no': r['day_no'],
+        'first_attack': bool(r['first_attack']),
     } for r in rows if r['cnt'] > 0]
     return {'success': True, 'rooms': rooms}
 
@@ -546,18 +567,21 @@ async def werewolf_create(request: Request):
     except (TypeError, ValueError):
         discuss = DISCUSS_DEFAULT
     discuss = max(DISCUSS_MIN, min(DISCUSS_MAX, discuss))
+    fa = body.get('first_attack')
+    first_attack = 1 if fa in (True, 1, '1', 'true', 'on') else 0
 
     await _cleanup_old_rooms()
     code = await _new_code()
     now = _iso_now()
     ok = await _tx([
         ('''INSERT INTO werewolf_rooms
-            (room_code, host_token, status, phase, phase_no, day_no, discuss_sec, created_at, updated_at)
-            VALUES (?,?,?,?,?,?,?,?,?)''',
-         [code, token, 'waiting', 'waiting', 0, 0, discuss, now, now]),
+            (room_code, host_token, status, phase, phase_no, day_no, discuss_sec, first_attack, created_at, updated_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?)''',
+         [code, token, 'waiting', 'waiting', 0, 0, discuss, first_attack, now, now]),
         ('''INSERT INTO werewolf_players (room_code, token, name, member_id, seat, alive, notes)
             VALUES (?,?,?,?,?,?,?)''', [code, token, name, member_id, 1, 1, '[]']),
-        _sys(code, f'{name}さんが部屋を作りました。{MIN_PLAYERS}人以上で開始できます。'),
+        _sys(code, f'{name}さんが部屋を作りました。{MIN_PLAYERS}人以上で開始できます。'
+                   f'(初日の夜の襲撃: {"あり" if first_attack else "なし"})'),
     ])
     if not ok:
         return json_resp({'success': False, 'error': '部屋を作れませんでした。もう一度お試しください'}, 500)
@@ -657,7 +681,7 @@ async def werewolf_start(request: Request, room_code: str):
                      day_no = 0, deadline = ?, revote = 0, candidates = NULL, winner = NULL, updated_at = ?
               WHERE room_code = ? AND status = 'waiting'
                 AND (SELECT COUNT(*) FROM werewolf_players WHERE room_code = ?) = ?''',
-           [time.time() + NIGHT_FIRST_SEC, _iso_now(), code, code, n])
+           [time.time() + _night_sec({'day_no': 0, 'first_attack': room.get('first_attack')}), _iso_now(), code, code, n])
     stmts = [cas]
     for p, role in zip(players, roles):
         stmts.append(('''UPDATE werewolf_players SET role = ?, alive = 1, action_target = NULL,
@@ -665,7 +689,10 @@ async def werewolf_start(request: Request, room_code: str):
                          WHERE room_code = ? AND token = ?''', [role, code, p['token']]))
     stmts.append(('DELETE FROM werewolf_players WHERE room_code = ? AND role IS NULL', [code]))
     stmts.append(_sys(code, f'ゲーム開始! 参加{n}人。役職構成: {_composition_text(roles)}'))
-    stmts.append(_sys(code, '最初の夜です。占い師は占う相手を選んでください(襲撃はありません)。'))
+    if room.get('first_attack'):
+        stmts.append(_sys(code, '最初の夜です。占い師は占う相手を、人狼は襲撃する相手を、騎士は護衛する相手を選んでください。'))
+    else:
+        stmts.append(_sys(code, '最初の夜です。占い師は占う相手を選んでください(襲撃はありません)。'))
     if not await _tx(stmts, cas=True):
         return json_resp({'success': False, 'error': '開始できませんでした。人数が変わった可能性があります'}, 409)
     return {'success': True}
@@ -732,12 +759,12 @@ async def werewolf_state(request: Request, room_code: str):
     # 夜に自分が選べる行動
     can_act = None
     if me and playing and me['alive'] and room['phase'] == 'night':
-        first = room['day_no'] == 0
+        attack = _has_attack(room)
         if my_role == 'seer':
             can_act = {'kind': 'divine', 'label': '占う'}
-        elif my_role == 'werewolf' and not first:
+        elif my_role == 'werewolf' and attack:
             can_act = {'kind': 'attack', 'label': '襲撃'}
-        elif my_role == 'knight' and not first:
+        elif my_role == 'knight' and attack:
             can_act = {'kind': 'guard', 'label': '護衛'}
 
     vis = _visible_channels(room, me)
@@ -763,6 +790,7 @@ async def werewolf_state(request: Request, room_code: str):
             'day_no': room['day_no'], 'remaining': remaining, 'revote': bool(room['revote']),
             'candidates': candidates, 'winner': room['winner'],
             'discuss_sec': room['discuss_sec'], 'composition': composition,
+            'first_attack': bool(room.get('first_attack')),
             'min_players': MIN_PLAYERS, 'max_players': MAX_PLAYERS,
         },
         'players': out_players,
@@ -803,9 +831,9 @@ async def _player_action(request: Request, code: str, column: str, phase: str, k
             return json_resp({'success': False, 'error': '選べない相手です'}, 400)
 
     if phase == 'night':
-        first = room['day_no'] == 0
+        attack = _has_attack(room)
         role = me['role']
-        if not (role == 'seer' or (not first and role in ('werewolf', 'knight'))):
+        if not (role == 'seer' or (attack and role in ('werewolf', 'knight'))):
             return json_resp({'success': False, 'error': 'あなたは今夜行動できません'}, 403)
         if role == 'werewolf' and tp['role'] == 'werewolf':
             return json_resp({'success': False, 'error': '仲間は襲撃できません'}, 400)
