@@ -41,19 +41,16 @@ html.xmas .lobby-hero {
     border-image: repeating-linear-gradient(135deg, #C62828 0 10px, #F5F5F5 10px 20px) 4;
 }
 
-/* ---- 上端のガーランド(電飾) ---- */
+/* ---- 上端のガーランド(垂れ下がる電飾。中身のSVGはxmas.jsが作る) ---- */
 #xmas-garland {
-    position: fixed; top: 0; left: 0; right: 0; height: 14px;
-    z-index: 91; pointer-events: none;
-    background:
-        radial-gradient(circle at 12px 8px, #E53935 4px, transparent 5px) 0 0 / 72px 14px repeat-x,
-        radial-gradient(circle at 36px 8px, #FDD835 4px, transparent 5px) 0 0 / 72px 14px repeat-x,
-        radial-gradient(circle at 60px 8px, #43A047 4px, transparent 5px) 0 0 / 72px 14px repeat-x,
-        linear-gradient(#3B5A45, #3B5A45) 0 2px / 100% 1px no-repeat;
-    filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.35));
-    animation: xmas-twinkle 2.4s ease-in-out infinite;
+    position: fixed; top: 0; left: 0; right: 0; height: 28px;
+    z-index: 91; pointer-events: none; overflow: hidden;
+    display: flex; flex-wrap: nowrap;
 }
-@keyframes xmas-twinkle { 0%, 100% { opacity: 1; } 50% { opacity: 0.7; } }
+#xmas-garland svg { flex: none; display: block; }
+#xmas-garland .xb { animation: xmas-blink 2.2s ease-in-out infinite; }
+#xmas-garland .xb.b { animation-delay: -1.1s; }   /* 交互にまたたく */
+@keyframes xmas-blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
 
 /* ---- 雪(canvas) ---- */
 #xmas-snow {
@@ -75,5 +72,5 @@ html.xmas .lobby-hero {
 #xmas-toggle:hover, #xmas-toggle:focus-visible { opacity: 1; }
 #xmas-toggle.off { filter: grayscale(1); opacity: 0.55; }
 
-@media (prefers-reduced-motion: reduce) { #xmas-garland { animation: none; } }
+@media (prefers-reduced-motion: reduce) { #xmas-garland .xb { animation: none; } }
 @media print { #xmas-garland, #xmas-snow, #xmas-toggle { display: none !important; } }
