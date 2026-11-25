@@ -85,22 +85,39 @@
         if (ctx) ctx.clearRect(0, 0, W, H);
     }
 
-    // 新年: 提灯を吊るす(100px幅のSVGを横に並べる)
+    // 新年: 提灯を吊るす(120px幅のSVGを横に並べる。金の綱が弧を描き、中央から提灯が下がる)
     function buildLanterns() {
-        var n = Math.ceil(window.innerWidth / 100) + 1, html = '';
+        // 提灯の胴(ふくらんだ形)と、蛇腹の横線を計算で作る
+        var L = [], R = [], ribs = '', y, hw;
+        for (y = 16; y <= 44; y++) {
+            hw = 10 + 9 * Math.sin(Math.PI * (y - 16) / 28);
+            L.push((60 - hw).toFixed(1) + ' ' + y);
+            R.unshift((60 + hw).toFixed(1) + ' ' + y);
+        }
+        var body = 'M' + L.join('L') + 'L' + R.join('L') + 'Z';
+        for (y = 20; y <= 40; y += 4) {
+            hw = 10 + 9 * Math.sin(Math.PI * (y - 16) / 28);
+            ribs += 'M' + (60 - hw).toFixed(1) + ' ' + y + 'Q60 ' + (y + 3) + ' ' + (60 + hw).toFixed(1) + ' ' + y;
+        }
+        var chars = ['福', '春'];
+        var n = Math.ceil(window.innerWidth / 120) + 1, html = '';
         for (var i = 0; i < n; i++) {
-            html += '<svg width="100" height="46" viewBox="0 0 100 46" aria-hidden="true">' +
-                '<path d="M0 2H100" stroke="#D4A017" stroke-width="1.6"/>' +
+            html += '<svg width="120" height="62" viewBox="0 0 120 62" aria-hidden="true">' +
+                '<path d="M0 3Q60 10 120 3" fill="none" stroke="#C9971C" stroke-width="1.8"/>' +
                 '<g class="xl ' + (i % 2 ? 'a' : 'b') + '">' +
-                '<circle cx="50" cy="22" r="17" fill="#FFCC66" opacity="0.22"/>' +
-                '<path d="M50 2V8" stroke="#D4A017" stroke-width="1.2"/>' +
-                '<rect x="41" y="8" width="18" height="3" rx="1" fill="#D4A017"/>' +
-                '<ellipse cx="50" cy="22" rx="10.5" ry="11.5" fill="#D32F2F"/>' +
-                '<ellipse cx="50" cy="22" rx="5" ry="11.5" fill="none" stroke="#8E1B1B" stroke-width="0.8"/>' +
-                '<path d="M50 10.5V33.5" stroke="#8E1B1B" stroke-width="0.8"/>' +
-                '<ellipse cx="46" cy="17" rx="1.6" ry="3" fill="#fff" opacity="0.35"/>' +
-                '<rect x="41" y="33" width="18" height="3" rx="1" fill="#D4A017"/>' +
-                '<path d="M46 36V45M50 36V46M54 36V45" stroke="#D4A017" stroke-width="1.1"/>' +
+                '<circle cx="60" cy="31" r="25" fill="#FFB74D" opacity="0.16"/>' +
+                '<path d="M60 6.5V12" stroke="#C9971C" stroke-width="1.4"/>' +
+                '<rect x="47" y="12" width="26" height="4.5" rx="1.5" fill="#2B2B2B"/>' +
+                '<rect x="47" y="13.7" width="26" height="1" fill="#C9971C" opacity="0.8"/>' +
+                '<path d="' + body + '" fill="#D32F2F"/>' +
+                '<path d="' + ribs + '" fill="none" stroke="#7F1414" stroke-width="0.9" opacity="0.65"/>' +
+                '<ellipse cx="49" cy="27" rx="2.4" ry="6.5" fill="#fff" opacity="0.22"/>' +
+                '<text x="60" y="31" text-anchor="middle" dominant-baseline="central" font-size="13" font-weight="700" ' +
+                    'font-family="serif" fill="#F5C542">' + chars[i % 2] + '</text>' +
+                '<rect x="47" y="43.5" width="26" height="4.5" rx="1.5" fill="#2B2B2B"/>' +
+                '<rect x="47" y="45.2" width="26" height="1" fill="#C9971C" opacity="0.8"/>' +
+                '<circle cx="60" cy="50.5" r="1.8" fill="#C9971C"/>' +
+                '<path d="M57.5 52L56 60M60 52V61M62.5 52L64 60" stroke="#C9971C" stroke-width="1.3" stroke-linecap="round"/>' +
                 '</g></svg>';
         }
         garland.innerHTML = html;
@@ -145,11 +162,12 @@
             if (!on || document.hidden) return;
             var now = new Date();
             var target = ny
-                ? new Date(now.getMonth() === 11 ? now.getFullYear() + 1 : now.getFullYear(), 0, 1, 0, 0, 0)
+                ? new Date(now.getMonth() >= 6 ? now.getFullYear() + 1 : now.getFullYear(), 0, 1, 0, 0, 0)
                 : new Date(now.getFullYear(), 11, 25, 0, 0, 0);
             var diff = target - now;
+            box.classList.toggle('is-done', diff <= 0);
             if (diff <= 0) {
-                label.textContent = ny ? '🎍 あけましておめでとうございます' : '🎅 Merry Christmas!';
+                label.textContent = ny ? '🎍 HAPPY NEW YEAR！' + target.getFullYear() : '🎅 Merry Christmas!';
                 time.hidden = true;
                 return;
             }
