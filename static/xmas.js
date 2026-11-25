@@ -120,12 +120,12 @@
             var now = new Date();
             var diff = new Date(now.getFullYear(), 11, 25, 0, 0, 0) - now;
             if (diff <= 0) {
-                label.textContent = '🎅 Merry Christmas!';
+                label.textContent = 'Merry Christmas!';
                 time.hidden = true;
                 return;
             }
             var s = Math.floor(diff / 1000);
-            label.textContent = '🎄 クリスマスまで';
+            label.textContent = 'クリスマスまで';
             time.hidden = false;
             days.textContent = Math.floor(s / 86400);
             hms.textContent = pad(Math.floor(s % 86400 / 3600)) + ':' + pad(Math.floor(s % 3600 / 60)) + ':' + pad(s % 60);
