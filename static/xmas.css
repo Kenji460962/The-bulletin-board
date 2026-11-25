@@ -72,5 +72,23 @@ html.xmas .lobby-hero {
 #xmas-toggle:hover, #xmas-toggle:focus-visible { opacity: 1; }
 #xmas-toggle.off { filter: grayscale(1); opacity: 0.55; }
 
+/* ---- ロビーのカウントダウン(Welcomeの右) ---- */
+.xmas-countdown { display: none; }
+html.xmas .xmas-countdown {
+    display: block; flex: 0 0 auto; text-align: center;
+    padding: 10px 18px; border-radius: 8px;
+    background: rgba(198, 40, 40, 0.08);
+    border: 1px solid rgba(198, 40, 40, 0.35);
+}
+.xmas-countdown .xc-label { font-size: calc(13px * var(--fs-scale, 1)); font-weight: 700; color: var(--text-muted); }
+.xmas-countdown .xc-time[hidden] { display: none; }
+.xmas-countdown .xc-days { font-size: calc(32px * var(--fs-scale, 1)); font-weight: 800; line-height: 1.15; color: var(--xmas-red); font-variant-numeric: tabular-nums; }
+.xmas-countdown small { font-size: calc(14px * var(--fs-scale, 1)); font-weight: 700; margin-left: 2px; color: var(--text); }
+.xmas-countdown .xc-hms { font-size: calc(16px * var(--fs-scale, 1)); font-weight: 700; margin-left: 6px; color: var(--text); font-variant-numeric: tabular-nums; }
+@media (max-width: 560px) {
+    html.xmas .lobby-hero-head { flex-wrap: wrap; }
+    html.xmas .xmas-countdown { width: 100%; }
+}
+
 @media (prefers-reduced-motion: reduce) { #xmas-garland .xb { animation: none; } }
 @media print { #xmas-garland, #xmas-snow, #xmas-toggle { display: none !important; } }
