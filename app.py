@@ -6111,8 +6111,25 @@ LOGIN_BONUS_MILESTONES = {          # {連続日数: 追加ポイント}  ← �
     14: 20,
     30: 50,
 }
+# 上の節目をすべて超えたあとは、この周期で追加ボーナスを出し続ける。
+# [(周期の日数, 追加ポイント)] ← 上にあるものを優先(30日ごと と 7日ごとが重なる日は30日ごとだけ付く)
+LOGIN_BONUS_REPEATING = [
+    (30, 50),    # 60日・90日・120日…
+    (7, 10),     # 35日・42日・49日…(30日ごとの日と重なるときは上を優先)
+]
 _JST = timezone(timedelta(hours=9))
 _LOGIN_BONUS_CLAIMED: dict[int, str] = {}   # {user_id: 付与済みの日付} DBへの問い合わせを省くキャッシュ
+
+
+def _login_bonus_extra(streak: int) -> int:
+    """連続日数に応じた追加ボーナス。最後の節目(30日)までは表どおり、それ以降は周期で出し続ける。"""
+    if streak in LOGIN_BONUS_MILESTONES:
+        return LOGIN_BONUS_MILESTONES[streak]
+    if streak > max(LOGIN_BONUS_MILESTONES):
+        for period, pts in LOGIN_BONUS_REPEATING:
+            if streak % period == 0:
+                return pts
+    return 0
 
 
 async def _ensure_login_bonus_schema():
@@ -6150,7 +6167,7 @@ async def claim_daily_login_bonus(user_id: int):
         return None
     streak = prev_streak + 1 if last_date == (today_dt - timedelta(days=1)).isoformat() else 1
 
-    extra = LOGIN_BONUS_MILESTONES.get(streak, 0)
+    extra = _login_bonus_extra(streak)
     bonus = LOGIN_BONUS_POINTS + extra
     description = f"ログインボーナス（{streak}日連続）" + (f" {streak}日達成ボーナス+{extra}" if extra else "")
 
