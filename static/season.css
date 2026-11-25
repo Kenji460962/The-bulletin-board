@@ -33,7 +33,8 @@ html.season[data-theme="light"] {
 /* ---- ロゴ・タイトル ---- */
 html.season .lobby-title .accent,
 html.season .brand-name .accent { color: var(--season-red); }
-html.season .lobby-title::after { content: " 🎄"; }
+/* 絵文字だけが次の行に取り残されないよう、ノーブレークスペースでつなぐ */
+html.season .lobby-title::after { content: "\00a0🎄"; }
 
 /* Welcome下の線をキャンディケイン柄に */
 html.season .lobby-hero {
@@ -99,14 +100,14 @@ html.season.ny[data-theme="light"] {
     --accent-hover: #92400E;
     --season-red: #C62828;
 }
-html.season.ny .lobby-title::after { content: " 🎍"; }
+html.season.ny .lobby-title::after { content: "\00a0🎍"; }
 html.season.ny .lobby-hero {
     border-image: repeating-linear-gradient(135deg, #C62828 0 10px, #F5C542 10px 20px) 4;
 }
-html.ny #season-garland { height: 46px; }
-#season-garland .xl { transform-origin: 50px 2px; animation: season-sway 3.6s ease-in-out infinite; }
+html.ny #season-garland { height: 62px; }
+#season-garland .xl { transform-origin: 60px 6.5px; animation: season-sway 3.6s ease-in-out infinite; }
 #season-garland .xl.b { animation-delay: -1.8s; }
-@keyframes season-sway { 0%, 100% { transform: rotate(-3.5deg); } 50% { transform: rotate(3.5deg); } }
+@keyframes season-sway { 0%, 100% { transform: rotate(-3deg); } 50% { transform: rotate(3deg); } }
 
 /* ---- ロビーのカウントダウン(Welcomeの右) ---- */
 .season-countdown { display: none; }
@@ -118,6 +119,7 @@ html.season .season-countdown {
 }
 .season-countdown .xc-label { font-size: calc(13px * var(--fs-scale, 1)); font-weight: 700; color: var(--text-muted); }
 .season-countdown .xc-time[hidden] { display: none; }
+.season-countdown.is-done .xc-label { font-size: calc(18px * var(--fs-scale, 1)); color: var(--season-red); }
 .season-countdown .xc-days { font-size: calc(32px * var(--fs-scale, 1)); font-weight: 800; line-height: 1.15; color: var(--season-red); font-variant-numeric: tabular-nums; }
 .season-countdown small { font-size: calc(14px * var(--fs-scale, 1)); font-weight: 700; margin-left: 2px; color: var(--text); }
 .season-countdown .xc-hms { font-size: calc(16px * var(--fs-scale, 1)); font-weight: 700; margin-left: 6px; color: var(--text); font-variant-numeric: tabular-nums; }
