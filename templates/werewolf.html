@@ -178,6 +178,13 @@
                         <option value="300">議論 5分</option>
                     </select>
                 </div>
+                <div>
+                    <div class="label">初日の夜の襲撃</div>
+                    <select id="firstAttackSel" style="width:100%;">
+                        <option value="0" selected>なし（初日は占いだけ）</option>
+                        <option value="1">あり（人狼が襲撃・騎士が護衛）</option>
+                    </select>
+                </div>
                 <div><button id="createBtn">新しい部屋を作る</button></div>
             </div>
             <div class="err" id="lobbyErr"></div>
@@ -277,7 +284,7 @@ function initLobby(){
   $('createBtn').onclick = async () => {
     const name = $('lobbyName').value.trim(); saveName(name);
     $('createBtn').disabled = true; $('lobbyErr').textContent = '';
-    const j = await post('/werewolf/create', {name, discuss_sec: +$('discussSel').value});
+    const j = await post('/werewolf/create', {name, discuss_sec: +$('discussSel').value, first_attack: $('firstAttackSel').value === '1'});
     if(j.success){ location.href = j.url; return; }
     $('lobbyErr').textContent = j.error || '作成に失敗しました';
     $('createBtn').disabled = false;
@@ -290,7 +297,7 @@ function initLobby(){
       el.innerHTML = j.rooms.map(r => {
         const waiting = r.status === 'waiting';
         return `<div class="room-item"><div><b>${r.room_code}</b> ${waiting?'<span class="tag host">募集中</span>':'<span class="tag">対局中</span>'}
-          <div class="meta">ホスト: ${r.host_name} ・ ${r.count}/${r.max}人 ・ 議論${Math.round(r.discuss_sec/60)}分</div></div>
+          <div class="meta">ホスト: ${r.host_name} ・ ${r.count}/${r.max}人 ・ 議論${Math.round(r.discuss_sec/60)}分 ・ 初日襲撃${r.first_attack?'あり':'なし'}</div></div>
           <a href="/werewolf/${r.room_code}"><button class="${waiting?'':'ghost'} sm">${waiting?'参加':'観戦'}</button></a></div>`;
       }).join('');
     }catch(e){}
@@ -406,8 +413,9 @@ function render(j){
 
   $('phaseLabel').textContent = phaseText(room);
   let sub = '';
-  if(waiting) sub = players.length + '/' + room.max_players + '人(' + room.min_players + '人以上で開始)';
-  else if(room.composition) sub = '役職構成: ' + room.composition;
+  const faText = '初日襲撃' + (room.first_attack ? 'あり' : 'なし');
+  if(waiting) sub = players.length + '/' + room.max_players + '人(' + room.min_players + '人以上で開始) ・ ' + faText;
+  else if(room.composition) sub = '役職構成: ' + room.composition + ' ・ ' + faText;
   $('phaseSub').textContent = sub;
   $('leaveBtn').hidden = !(me && !playing);
 
