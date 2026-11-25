@@ -106,6 +106,35 @@
         garland.innerHTML = html;
     }
 
+    // ロビーのカウントダウン(12/25 0:00まで。過ぎたらメッセージに切り替え)
+    function initCountdown() {
+        var box = document.getElementById('xmas-countdown');
+        if (!box) return;
+        var label = box.querySelector('.xc-label');
+        var time = box.querySelector('.xc-time');
+        var days = box.querySelector('.xc-days');
+        var hms = box.querySelector('.xc-hms');
+        function pad(n) { return n < 10 ? '0' + n : '' + n; }
+        function tick() {
+            if (!on || document.hidden) return;
+            var now = new Date();
+            var diff = new Date(now.getFullYear(), 11, 25, 0, 0, 0) - now;
+            if (diff <= 0) {
+                label.textContent = '🎅 Merry Christmas!';
+                time.hidden = true;
+                return;
+            }
+            var s = Math.floor(diff / 1000);
+            label.textContent = '🎄 クリスマスまで';
+            time.hidden = false;
+            days.textContent = Math.floor(s / 86400);
+            hms.textContent = pad(Math.floor(s % 86400 / 3600)) + ':' + pad(Math.floor(s % 3600 / 60)) + ':' + pad(s % 60);
+        }
+        tick();
+        setInterval(tick, 1000);
+        document.addEventListener('visibilitychange', tick);
+    }
+
     function placeButton() {
         // スレッド画面では下部の入力欄(.footer-area)と重ならない位置にする
         var footer = document.querySelector('.footer-area');
@@ -146,6 +175,7 @@
         buildGarland();
         placeButton();
         apply();
+        initCountdown();
 
         btn.addEventListener('click', function () {
             on = !on;
