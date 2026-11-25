@@ -81,6 +81,31 @@
         if (ctx) ctx.clearRect(0, 0, W, H);
     }
 
+    // 垂れ下がる電飾(100px幅のSVGを横に並べる)
+    function buildGarland() {
+        var SEG = 100, n = Math.ceil(window.innerWidth / SEG) + 1;
+        var colors = ['#ff4d4d', '#ffd54a', '#4cd964', '#4da6ff'];
+        var ts = [0.13, 0.38, 0.63, 0.88];
+        var html = '';
+        for (var i = 0; i < n; i++) {
+            html += '<svg width="100" height="28" viewBox="0 0 100 28" aria-hidden="true">' +
+                '<path d="M0 2Q50 18 100 2" fill="none" stroke="#2f5d3a" stroke-width="1.6"/>';
+            for (var k = 0; k < ts.length; k++) {
+                var t = ts[k];
+                var x = SEG * t;
+                var y = (1 - t) * (1 - t) * 2 + 2 * (1 - t) * t * 18 + t * t * 2;
+                var c = colors[(i + k) % 4];
+                html += '<g class="xb ' + ((i + k) % 2 ? 'a' : 'b') + '" transform="translate(' + x.toFixed(1) + ' ' + y.toFixed(1) + ')">' +
+                    '<circle cy="9" r="8" fill="' + c + '" opacity="0.28"/>' +
+                    '<rect x="-1.8" y="0" width="3.6" height="4" rx="1" fill="#2f5d3a"/>' +
+                    '<ellipse cy="9" rx="3.3" ry="4.6" fill="' + c + '"/>' +
+                    '<ellipse cx="-1" cy="7.6" rx="0.9" ry="1.5" fill="#fff" opacity="0.55"/></g>';
+            }
+            html += '</svg>';
+        }
+        garland.innerHTML = html;
+    }
+
     function placeButton() {
         // スレッド画面では下部の入力欄(.footer-area)と重ならない位置にする
         var footer = document.querySelector('.footer-area');
@@ -118,6 +143,7 @@
         document.body.appendChild(btn);
 
         resize();
+        buildGarland();
         placeButton();
         apply();
 
@@ -128,7 +154,7 @@
         });
         window.addEventListener('resize', function () {
             clearTimeout(resizeTimer);
-            resizeTimer = setTimeout(function () { resize(); placeButton(); }, 150);
+            resizeTimer = setTimeout(function () { resize(); buildGarland(); placeButton(); }, 150);
         });
         // 別タブを見ている間は止める
         document.addEventListener('visibilitychange', function () {
