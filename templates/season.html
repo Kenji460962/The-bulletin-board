@@ -8,7 +8,7 @@
     <meta name="theme-color" content="#0B1B38">
     <title>クリスマス特設ページ | talk-ch</title>
     <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@1,500;1,600&family=Shippori+Mincho:wght@500;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@1,600&family=Shippori+Mincho:wght@700&display=swap" rel="stylesheet">
     <link rel="icon" href="{{ url_for('static', path='favicon.webp') }}" type="image/webp">
     <link rel="apple-touch-icon" href="{{ url_for('static', path='apple-touch-icon.png') }}">
 
@@ -129,11 +129,11 @@
             background: radial-gradient(120% 55% at 50% 0%, #22497F 0%, rgba(34,73,127,0) 70%), linear-gradient(180deg, #0B1B38 0%, #102849 50%, #153456 100%);
         }
         body::before {
-            content: ''; position: fixed; inset: 0; z-index: 0; pointer-events: none; opacity: 0.55;
+            content: ''; position: fixed; inset: -200px 0 0 -200px; z-index: 0; pointer-events: none; opacity: 0.55; will-change: transform;
             background-image: radial-gradient(2px 2px at 20px 30px, #fff, transparent), radial-gradient(1.5px 1.5px at 90px 80px, #fff, transparent), radial-gradient(2.5px 2.5px at 160px 20px, rgba(255,255,255,0.8), transparent), radial-gradient(1.5px 1.5px at 60px 140px, #fff, transparent), radial-gradient(2px 2px at 130px 170px, rgba(255,255,255,0.8), transparent);
             background-size: 200px 200px; animation: drift 26s linear infinite;
         }
-        @keyframes drift { to { background-position: 60px 220px; } }
+        @keyframes drift { to { transform: translate(200px, 200px); } }
         .wrap { position: relative; z-index: 1; }
         a, .back { color: #FFD76A; }
         h1 { text-align: center; font-size: 1.8em; letter-spacing: 0.06em; background: linear-gradient(90deg, #FFE082, #FFFFFF 50%, #FFE082); -webkit-background-clip: text; background-clip: text; color: transparent; }
@@ -168,16 +168,13 @@
         .countdown:empty { display: none; }
         .card h2 { font-size: 1.35em; font-weight: 700; letter-spacing: 0.12em; margin-bottom: 8px; }
         .card h2 .en { display: block; font-size: 0.72em; margin-bottom: 2px; }
-        #tree { filter: drop-shadow(0 0 28px rgba(255, 214, 120, 0.08)); }
-        body::after { content: ''; position: fixed; inset: -10%; z-index: 0; pointer-events: none; opacity: 0.5; filter: blur(30px);
-            background: radial-gradient(40% 30% at 15% 20%, rgba(46, 155, 82, 0.35), transparent 70%), radial-gradient(35% 28% at 85% 30%, rgba(217, 54, 62, 0.28), transparent 70%), radial-gradient(45% 30% at 50% 85%, rgba(255, 201, 60, 0.18), transparent 70%);
-            animation: aurora 30s ease-in-out infinite alternate; }
-        @keyframes aurora { to { transform: translate(3%, 2%) scale(1.08); } }
+        body::after { content: ''; position: fixed; inset: -10%; z-index: 0; pointer-events: none; opacity: 0.5;
+            background: radial-gradient(40% 30% at 15% 20%, rgba(46, 155, 82, 0.35), transparent 70%), radial-gradient(35% 28% at 85% 30%, rgba(217, 54, 62, 0.28), transparent 70%), radial-gradient(45% 30% at 50% 85%, rgba(255, 201, 60, 0.18), transparent 70%); }
         .back { letter-spacing: 0.06em; }
         .wish-form textarea:focus { outline: none; border-color: #FFC93C; box-shadow: 0 0 0 3px rgba(255, 201, 60, 0.2); }
         .btn { border-radius: 999px; padding: 10px 24px; letter-spacing: 0.04em; }
         .btn.small { padding: 4px 12px; }
-        .wish-list li { border: 1px solid rgba(255, 255, 255, 0.08); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+        .wish-list li { border: 1px solid rgba(255, 255, 255, 0.08); }
         .wish-list li::before { content: '\2726'; color: #FFC93C; font-size: 0.8em; line-height: 1.9; }
         .door { overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.28); box-shadow: 0 6px 16px rgba(0, 0, 0, 0.28), inset 0 -10px 18px rgba(0, 0, 0, 0.18), inset 0 6px 10px rgba(255, 255, 255, 0.18); }
         .door::before, .door::after { content: ''; position: absolute; background: linear-gradient(90deg, rgba(255, 224, 130, 0.92), rgba(255, 201, 60, 0.96), rgba(214, 160, 20, 0.92)); }
@@ -188,12 +185,12 @@
         .door.opened .n { background: none; }
         .door small { position: relative; z-index: 1; background: rgba(0, 0, 0, 0.32); border-radius: 999px; padding: 0 6px; margin-top: 4px; }
         .door.opened small { background: none; }
-        @media (prefers-reduced-motion: reduce) { body::after { animation: none; } }
+        
 
         /* ---- カウントダウン ---- */
         .cd-cap { text-align: center; margin: -14px 0 12px; letter-spacing: 0.22em; font-size: 0.85em; color: var(--text-muted); }
         .countdown { display: flex; align-items: flex-start; justify-content: center; gap: 6px; margin: 0 0 44px; font-family: 'Shippori Mincho', serif; letter-spacing: 0.04em; color: inherit; font-size: inherit; }
-        .cd-u { min-width: 64px; padding: 10px 6px 8px; text-align: center; border-radius: 14px; border: 1px solid rgba(255, 255, 255, 0.14); background: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.04)); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.2); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+        .cd-u { min-width: 64px; padding: 10px 6px 8px; text-align: center; border-radius: 14px; border: 1px solid rgba(255, 255, 255, 0.14); background: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.04)); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.2); }
         .cd-n { display: block; font-size: 2em; font-weight: 700; line-height: 1.1; color: #FFF3C4; text-shadow: 0 0 14px rgba(255, 201, 60, 0.45); }
         .cd-n.tick { animation: tick 0.35s ease-out; }
         @keyframes tick { from { opacity: 0.2; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
@@ -383,8 +380,7 @@
             '<radialGradient id="ts" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#FFF59D" stop-opacity="0.32"/><stop offset="1" stop-color="#FFF59D" stop-opacity="0"/></radialGradient>' +
             // 玉(つや)。色は下に敷いた円、これは光と影だけ
             '<radialGradient id="bs" cx="0.35" cy="0.3" r="0.75"><stop offset="0" stop-color="#fff" stop-opacity="0.9"/><stop offset="0.2" stop-color="#fff" stop-opacity="0"/><stop offset="0.55" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.45"/></radialGradient>' +
-            '<filter id="bl" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="3"/></filter>' +
-            '<filter id="bk" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="6"/></filter>' +
+            BULB.map(function (c, n) { return '<radialGradient id="bo' + n + '"><stop offset="0" stop-color="' + c + '" stop-opacity="0.9"/><stop offset="1" stop-color="' + c + '" stop-opacity="0"/></radialGradient>'; }).join('') +
             '</defs>';
 
         // 背景: 夜空・ほんのり光るオーラ・星・雪の地面
@@ -395,10 +391,10 @@
             bg.push('<path d="M170 30L' + f(170 + Math.cos(ra - rw) * 400) + ' ' + f(30 + Math.sin(ra - rw) * 400) + 'L' + f(170 + Math.cos(ra + rw) * 400) + ' ' + f(30 + Math.sin(ra + rw) * 400) + 'Z" fill="rgba(255,236,160,0.03)"/>');
         }
         for (i = 0; i < 9; i++) {   // ぼかした光の玉(ボケ)
-            bg.push('<circle cx="' + f(R() * 340) + '" cy="' + f(60 + R() * 330) + '" r="' + f(8 + R() * 14) + '" fill="' + BULB[i % 5] + '" opacity="' + f(0.1 + R() * 0.12) + '" filter="url(#bk)"/>');
+            bg.push('<circle cx="' + f(R() * 340) + '" cy="' + f(60 + R() * 330) + '" r="' + f(14 + R() * 24) + '" fill="url(#bo' + (i % 5) + ')" opacity="' + f(0.12 + R() * 0.14) + '"/>');
         }
         for (i = 0; i < 26; i++) {
-            bg.push('<circle class="' + (i % 3 ? '' : 'bulb ' + 'bc'.charAt(i % 2)) + '" cx="' + f(R() * 340) + '" cy="' + f(R() * 230) + '" r="' + f(0.5 + R() * 1.1) + '" fill="#fff" opacity="' + f(0.45 + R() * 0.5) + '"/>');
+            bg.push('<circle class="' + (i % 7 ? '' : 'bulb ' + 'bc'.charAt(i % 2)) + '" cx="' + f(R() * 340) + '" cy="' + f(R() * 230) + '" r="' + f(0.5 + R() * 1.1) + '" fill="#fff" opacity="' + f(0.45 + R() * 0.5) + '"/>');
         }
         far.push('<ellipse cx="170" cy="410" rx="185" ry="30" fill="url(#gs)"/>');
         far.push('<ellipse cx="170" cy="418" rx="150" ry="12" fill="rgba(10,30,70,0.35)"/>');
@@ -415,7 +411,7 @@
         for (var k = TIERS.length - 1; k >= 0; k--) {
             var t = TIERS[k], tips = TT[k], ed = pathOf(tips, 0), td = TD[k];
             if (k < TIERS.length - 1) {
-                mid.push('<path clip-path="url(#c' + (k + 1) + ')" filter="url(#bl)" d="M' + CX + ' ' + (t.a + 11) + 'L' + pathOf(tips, 11).slice(1) + 'Z" fill="rgba(0,20,8,0.55)"/>');
+                mid.push('<g clip-path="url(#c' + (k + 1) + ')"><path d="M' + CX + ' ' + (t.a + 16) + 'L' + pathOf(tips, 16).slice(1) + 'Z" fill="rgba(0,20,8,0.22)"/><path d="M' + CX + ' ' + (t.a + 10) + 'L' + pathOf(tips, 10).slice(1) + 'Z" fill="rgba(0,20,8,0.32)"/></g>');
             }
             mid.push('<clipPath id="c' + k + '"><path d="' + td + '"/></clipPath>');
             mid.push('<path d="' + td + '" fill="url(#tg)"/>');
@@ -431,7 +427,7 @@
                     B[Math.max(0, Math.min(4, Math.round(lit * 4)))].push('M' + f(x) + ' ' + f(y) + 'l' + f(sn * len * 0.8) + ' ' + f(len * 0.6));
                 }
             }
-            for (i = 0; i < 5; i++) mid.push('<path clip-path="url(#c' + k + ')" d="' + B[i].join('') + '" stroke="' + PAL[i] + '" stroke-width="9" stroke-linecap="round" fill="none"/>');
+            mid.push('<g clip-path="url(#c' + k + ')" stroke-width="9" stroke-linecap="round" fill="none">' + B.map(function (b, n) { return '<path d="' + b.join('') + '" stroke="' + PAL[n] + '"/>'; }).join('') + '</g>');
             mid.push('<path d="' + td + '" fill="url(#tr)"/>');
 
             // 枝先の雪
@@ -449,7 +445,7 @@
 
         // 金のモールと電球: 木にらせん状に巻きつける(前を通る側だけ見える)。段をまたいで途切れない
         near.push('<clipPath id="ct">' + TD.map(function (d) { return '<path d="' + d + '"/>'; }).join('') + '</clipPath>');
-        var TURNS = 6, Y0 = 74, Y1 = 366, ST = 24, strand = [], lights = [];
+        var TURNS = 6, Y0 = 74, Y1 = 366, ST = 10, dall = '', lg = ['', '', ''];
         function spiralAt(th) {   // th: 巻きつく角度(0が真正面)
             var y = Y0 + (th + Math.PI / 2) / (2 * Math.PI * TURNS) * (Y1 - Y0), r = 0.44 * (y - 46);
             return { x: CX + r * Math.sin(th), y: y + r * 0.1 * Math.cos(th), r: r };
@@ -457,23 +453,20 @@
         for (var sm = 0; sm < TURNS; sm++) {
             var a0 = 2 * Math.PI * sm - Math.PI / 2, sp = [], q;
             for (q = 0; q <= ST; q++) { var pq = spiralAt(a0 + Math.PI * q / ST); sp.push(f(pq.x) + ' ' + f(pq.y)); }
-            var dd = 'M' + sp.join('L');
-            strand.push('<path d="' + dd + '" transform="translate(0 2.5)" stroke="rgba(0,0,0,0.3)" stroke-width="3.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>' +
-                '<path d="' + dd + '" stroke="url(#gd)" stroke-width="3.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>' +
-                '<path d="' + dd + '" stroke="#FFF8E1" stroke-width="1" stroke-dasharray="2 6" fill="none" stroke-linecap="round"/>');
+            dall += 'M' + sp.join('L');
             var nb = Math.max(3, Math.round(Math.PI * spiralAt(a0 + Math.PI / 2).r / 22));
             for (var j = 0; j < nb; j++) {
                 var pb = spiralAt(a0 + Math.PI * (j + 0.5) / nb);
                 if (Math.abs(pb.x - CX) > halfW(pb.y) - 5) continue;
-                var c = BULB[(sm * 3 + j) % BULB.length], bx = pb.x, by = pb.y + 5;
-                lights.push('<g class="bulb ' + 'abc'.charAt(j % 3) + '"><circle cx="' + f(bx) + '" cy="' + f(by + 2) + '" r="10" fill="' + c + '" opacity="0.3"/>' +
-                    '<rect x="' + f(bx - 1.3) + '" y="' + f(by - 3) + '" width="2.6" height="3.4" fill="#3A3A3A"/>' +
-                    '<circle cx="' + f(bx) + '" cy="' + f(by + 2) + '" r="3.8" fill="' + c + '"/>' +
-                    '<circle cx="' + f(bx - 0.9) + '" cy="' + f(by + 1) + '" r="0.9" fill="#fff" opacity="0.9"/></g>');
+                var c = BULB[(sm * 3 + j) % BULB.length], bx = f(pb.x), by = f(pb.y + 7);
+                lg[j % 3] += '<circle cx="' + bx + '" cy="' + by + '" r="10" fill="' + c + '" opacity="0.3"/><circle cx="' + bx + '" cy="' + by + '" r="3.8" fill="' + c + '"/><circle cx="' + f(pb.x - 0.9) + '" cy="' + f(pb.y + 6) + '" r="0.9" fill="#fff" opacity="0.9"/>';
             }
         }
-        near.push('<g clip-path="url(#ct)">' + strand.join('') + '</g>');
-        near.push(lights.join(''));
+        near.push('<g clip-path="url(#ct)" fill="none" stroke-linecap="round" stroke-linejoin="round">' +
+            '<path d="' + dall + '" transform="translate(0 2.5)" stroke="rgba(0,0,0,0.3)" stroke-width="3.6"/>' +
+            '<path d="' + dall + '" stroke="url(#gd)" stroke-width="3.2"/>' +
+            '<path d="' + dall + '" stroke="#FFF8E1" stroke-width="1" stroke-dasharray="2 6"/></g>');
+        lg.forEach(function (g, n) { near.push('<g class="bulb ' + 'abc'.charAt(n) + '">' + g + '</g>'); });
 
         // ツリースカートとプレゼント
         near.push('<path d="M140 385H200L195 410Q170 417 145 410Z" fill="url(#tk)"/>');
@@ -506,16 +499,18 @@
             near.push('<polygon points="' + f(sx) + ',' + f(sy) + ' ' + f(o.x) + ',' + f(o.y) + ' ' + f(nx.x) + ',' + f(nx.y) + '" fill="#E0A800"/>');
         }
 
+        var spk = ['', '', ''];
         for (i = 0; i < 12; i++) {   // きらり
             var spy = 70 + R() * 290, spx = CX + (R() * 2 - 1) * Math.max(0, halfW(spy) - 10), ss = 0.7 + R() * 0.9;
-            near.push('<path class="bulb ' + 'abc'.charAt(i % 3) + '" transform="translate(' + f(spx) + ' ' + f(spy) + ') scale(' + f(ss) + ')" d="M0-5Q0 0 5 0Q0 0 0 5Q0 0-5 0Q0 0 0-5Z" fill="#FFF8D0"/>');
+            spk[i % 3] += '<path transform="translate(' + f(spx) + ' ' + f(spy) + ') scale(' + f(ss) + ')" d="M0-5Q0 0 5 0Q0 0 0 5Q0 0-5 0Q0 0 0-5Z"/>';
         }
+        spk.forEach(function (g, n) { near.push('<g class="bulb ' + 'abc'.charAt(n) + '" fill="#FFF8D0">' + g + '</g>'); });
         [[122, 292], [214, 246], [140, 204]].forEach(function (cp) {   // キャンディケイン
             var cd = 'M' + cp[0] + ' ' + (cp[1] + 16) + 'V' + (cp[1] + 2) + 'a5 5 0 0 1 10 0';
             near.push('<path d="' + cd + '" stroke="#fff" stroke-width="3.6" stroke-linecap="round" fill="none"/><path d="' + cd + '" stroke="#E53935" stroke-width="3.6" stroke-linecap="round" stroke-dasharray="3 3.4" fill="none"/>');
         });
         // いちばん手前をふわふわ落ちる雪(クリックはじゃましない)
-        for (i = 0; i < 22; i++) {
+        for (i = 0; i < 14; i++) {
             snow.push('<circle class="snow" cx="' + f(R() * 330) + '" cy="0" r="' + f(1.1 + R() * 1.7) + '" fill="#fff" opacity="' + f(0.55 + R() * 0.4) + '" style="animation-duration:' + f(7 + R() * 6) + 's;animation-delay:-' + f(R() * 12) + 's"/>');
         }
 
@@ -562,14 +557,13 @@
             g.setAttribute('aria-label', '願い事のカード: ' + p.w.text);
             g.appendChild(svgEl('rect', { x: -12, y: -12, width: 24, height: 32, fill: 'transparent' }));
             // ゆらゆら揺れる(sw)・タップで大きくなる(pop)。つるす点を中心に動く
-            var sw = svgEl('g', { 'class': 'sw' }), pop = svgEl('g', { 'class': 'pop' });
+            var sw = svgEl('g', { 'class': (p.w.mine || p.w.id % 4 === 0) ? 'sw' : '' }), pop = svgEl('g', { 'class': 'pop' });
             sw.style.animationDuration = (3 + (p.w.id % 5) * 0.6).toFixed(1) + 's';
             sw.style.animationDelay = '-' + ((p.w.id % 7) * 0.7).toFixed(1) + 's';
             pop.appendChild(svgEl('line', { x1: 0, y1: -8, x2: 0, y2: 0, stroke: '#D4A017', 'stroke-width': 1 }));
             pop.appendChild(svgEl('rect', { x: -3.8, y: 3, width: 12, height: 16, rx: 2, fill: 'rgba(0,0,0,.32)' }));
             pop.appendChild(svgEl('rect', { 'class': 'tag', x: -6, y: 0, width: 12, height: 16, rx: 2, fill: COLORS[p.w.id % COLORS.length], stroke: 'rgba(0,0,0,.35)', 'stroke-width': 0.8 }));
             pop.appendChild(svgEl('rect', { x: -6, y: 0, width: 12, height: 6, rx: 2, fill: 'rgba(255,255,255,.3)' }));
-            pop.appendChild(svgEl('rect', { x: 2.5, y: 0, width: 3.5, height: 16, rx: 1.5, fill: 'rgba(0,0,0,.14)' }));
             pop.appendChild(svgEl('circle', { cx: 0, cy: 3.5, r: 1.3, fill: 'rgba(0,0,0,.45)' }));
             sw.appendChild(pop); g.appendChild(sw);
             g.addEventListener('click', function () { selectWish(p.w, g); });
