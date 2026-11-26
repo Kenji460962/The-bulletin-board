@@ -353,6 +353,7 @@
         .role-proposal { color: #fb923c !important; font-weight: 700; }
         .role-log { color: #38bdf8 !important; font-weight: 700; }
         .role-patrol { color: #c084fc !important; font-weight: 700; }
+        .role-dev { color: #facc15 !important; font-weight: 700; }
 
         input[type="text"], textarea {
             background: var(--bg-color);
@@ -641,6 +642,8 @@
                     {% set role_cls = 'role-log' %}
                 {% elif r.role == 'patrol' %}
                     {% set role_cls = 'role-patrol' %}
+                {% elif r.role == 'dev' %}
+                    {% set role_cls = 'role-dev' %}
                 {% endif %}
 
                 {% if r.poster_public_id %}
@@ -1155,6 +1158,8 @@
                 roleCls = 'role-log';
             } else if (reply.role === 'patrol') {
                 roleCls = 'role-patrol';
+            } else if (reply.role === 'dev') {
+                roleCls = 'role-dev';
             }
 
             const starHtml = (reply.role === 'admin') ? '★' : '';
