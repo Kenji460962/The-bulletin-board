@@ -267,7 +267,7 @@
         function f(n) { return n.toFixed(1); }
         // 段の下端のとがった先。中央ほど低くして、円錐の底が丸く見えるようにする
         function tipsOf(t) {
-            var n = Math.max(4, Math.round(t.w / 13)), tips = [];
+            var n = 2 * Math.max(2, Math.round(t.w / 36)), tips = [];
             for (var q = 0; q <= n; q++) {
                 var x = CX + t.w - 2 * t.w * q / n, u = (x - CX) / t.w, end = (q === 0 || q === n);
                 tips.push({ x: x, y: t.b + (end ? 0 : 3 + 11 * Math.sqrt(1 - u * u) + (q % 2 ? 4 : 0) + R() * 3) });
@@ -278,7 +278,7 @@
             var d = 'M' + f(tips[0].x) + ' ' + f(tips[0].y + dy);
             for (var q = 1; q < tips.length; q++) {
                 var p = tips[q - 1], c = tips[q];
-                d += 'Q' + f((p.x + c.x) / 2) + ' ' + f(Math.min(p.y, c.y) + dy - 22) + ' ' + f(c.x) + ' ' + f(c.y + dy);
+                d += 'Q' + f((p.x + c.x) / 2) + ' ' + f(Math.min(p.y, c.y) + dy - 26) + ' ' + f(c.x) + ' ' + f(c.y + dy);
             }
             return d;
         }
@@ -318,37 +318,28 @@
             mid.push('<path d="' + td + '" fill="url(#tg)"/>');
 
             // 手前を向いた枝を、円錐の面に沿って並べる。左(光の側)ほど明るく、右ほど暗い
-            var B = [[], [], [], [], []], rows = Math.round((t.b - t.a) / 8);
+            var B = [[], [], [], [], []], rows = Math.round((t.b - t.a) / 13);
             for (var j = 1; j <= rows; j++) {
-                var yy = t.a + (t.b - t.a) * j / rows, rr = (yy - t.a) / (t.b - t.a) * t.w, cnt = Math.max(2, Math.round(rr / 7));
+                var yy = t.a + (t.b - t.a) * j / rows, rr = (yy - t.a) / (t.b - t.a) * t.w, cnt = Math.max(2, Math.round(rr / 12));
                 for (var c = 0; c < cnt; c++) {
                     var th = -Math.PI / 2 + Math.PI * (c + 0.15 + R() * 0.7) / cnt, sn = Math.sin(th), cs = Math.cos(th);
-                    var x = CX + rr * sn, y = yy + rr * 0.1 * cs - 3, len = 9 + R() * 5 + rr * 0.04;
+                    var x = CX + rr * sn, y = yy + rr * 0.1 * cs - 3, len = 12 + R() * 6 + rr * 0.05;
                     var lit = 0.55 - 0.42 * sn + 0.12 * cs + (R() - 0.5) * 0.2;
                     B[Math.max(0, Math.min(4, Math.round(lit * 4)))].push('M' + f(x) + ' ' + f(y) + 'l' + f(sn * len * 0.8) + ' ' + f(len * 0.6));
                 }
             }
-            for (i = 0; i < 5; i++) mid.push('<path d="' + B[i].join('') + '" stroke="' + PAL[i] + '" stroke-width="5.4" stroke-linecap="round" fill="none"/>');
+            for (i = 0; i < 5; i++) mid.push('<path clip-path="url(#c' + k + ')" d="' + B[i].join('') + '" stroke="' + PAL[i] + '" stroke-width="9" stroke-linecap="round" fill="none"/>');
             mid.push('<path d="' + td + '" fill="url(#tr)"/>');
+            mid.push('<path d="' + td + '" fill="none" stroke="#06260F" stroke-width="2.6" stroke-linejoin="round"/>');
 
-            // 針葉のきめ(明るい線と暗い線)
-            var pl = '', pd = '';
-            for (i = 0; i < 34 + k * 8; i++) {
-                var py = t.a + 10 + R() * (t.b - t.a - 14), pp = (py - t.a) / (t.b - t.a);
-                var hw = pp * t.w - 8, px = CX + (R() * 2 - 1) * hw, dir = px < CX ? -1 : 1, pn = 6 + R() * 6;
-                var seg = 'M' + f(px) + ' ' + f(py) + 'l' + f(dir * pn) + ' ' + f(pn * 0.5);
-                if (R() < 0.5) pl += seg; else pd += seg;
-            }
-            mid.push('<path d="' + pl + '" stroke="rgba(200,255,210,0.3)" stroke-width="1.2" stroke-linecap="round" fill="none"/>');
-            mid.push('<path d="' + pd + '" stroke="rgba(0,35,15,0.35)" stroke-width="1.2" stroke-linecap="round" fill="none"/>');
             // 左側のハイライトと、枝先の雪
             mid.push('<path d="M' + CX + ' ' + t.a + 'L' + f(CX - t.w) + ' ' + t.b + '" stroke="rgba(255,255,255,0.22)" stroke-width="2" fill="none"/>');
-            mid.push('<path d="' + ed + '" stroke="rgba(255,255,255,0.65)" stroke-width="2.2" stroke-dasharray="8 12" stroke-linecap="round" fill="none"/>');
+            mid.push('<path d="' + ed + '" stroke="rgba(255,255,255,0.8)" stroke-width="3.2" stroke-dasharray="10 10" stroke-linecap="round" fill="none"/>');
             // 枝先から下がる玉(つやつや)
             for (i = 1; i < tips.length - 1; i += 2) {
                 var bt = tips[i];
                 if (bt.y + 8 > 386) continue;
-                var bc = BALL[(i + k) % BALL.length], br = 3.4 + R() * 1.2, by0 = bt.y + 2 + br;
+                var bc = BALL[(i + k) % BALL.length], br = 4.4 + R() * 1.6, by0 = bt.y + 2 + br;
                 mid.push('<rect x="' + f(bt.x - 1) + '" y="' + f(bt.y - 1) + '" width="2" height="3.5" fill="#D4A017"/>' +
                     '<circle cx="' + f(bt.x) + '" cy="' + f(by0) + '" r="' + f(br) + '" fill="' + bc + '"/>' +
                     '<circle cx="' + f(bt.x) + '" cy="' + f(by0) + '" r="' + f(br) + '" fill="url(#bs)"/>');
@@ -366,16 +357,19 @@
             for (var j = 0; j < n; j++) {
                 var u = (j + 0.5) / n, bx = CX + hw1 * (2 * u - 1), by = y1 + 52 * u * (1 - u) + 5;
                 var c = BULB[(near.length + j) % BULB.length];
-                near.push('<g class="bulb ' + 'abc'.charAt(j % 3) + '"><circle cx="' + f(bx) + '" cy="' + f(by + 2) + '" r="8" fill="' + c + '" opacity="0.28"/>' +
+                near.push('<g class="bulb ' + 'abc'.charAt(j % 3) + '"><circle cx="' + f(bx) + '" cy="' + f(by + 2) + '" r="10" fill="' + c + '" opacity="0.3"/>' +
                     '<rect x="' + f(bx - 1.3) + '" y="' + f(by - 3) + '" width="2.6" height="3.4" fill="#3A3A3A"/>' +
-                    '<circle cx="' + f(bx) + '" cy="' + f(by + 2) + '" r="3" fill="' + c + '"/>' +
+                    '<circle cx="' + f(bx) + '" cy="' + f(by + 2) + '" r="3.8" fill="' + c + '"/>' +
                     '<circle cx="' + f(bx - 0.9) + '" cy="' + f(by + 1) + '" r="0.9" fill="#fff" opacity="0.9"/></g>');
             }
         });
 
         // ツリースカートとプレゼント
-        near.push('<ellipse cx="170" cy="392" rx="128" ry="20" fill="url(#tk)"/>');
-        near.push('<ellipse cx="170" cy="392" rx="128" ry="20" fill="none" stroke="#FFF" stroke-width="4" opacity="0.92"/>');
+        near.push('<path d="M140 385H200L195 410Q170 417 145 410Z" fill="url(#tk)"/>');
+        near.push('<path d="M148 392L151 408" stroke="rgba(255,255,255,0.35)" stroke-width="3" stroke-linecap="round" fill="none"/>');
+        near.push('<path d="M140 385H200L195 410Q170 417 145 410Z" fill="none" stroke="#5A0F0F" stroke-width="2" stroke-linejoin="round"/>');
+        near.push('<rect x="138" y="382" width="64" height="8" rx="4" fill="#FFC93C" stroke="#9A6B00" stroke-width="1.6"/>');
+        near.push('<rect x="141" y="383.5" width="58" height="2.6" rx="1.3" fill="rgba(255,255,255,0.5)"/>');
         function gift(x, y, w, h, c, rb) {
             near.push('<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="2" fill="' + c + '"/>');
             near.push('<rect x="' + (x + w * 0.68) + '" y="' + y + '" width="' + (w * 0.32) + '" height="' + h + '" rx="2" fill="rgba(0,0,0,0.22)"/>');
@@ -386,15 +380,15 @@
         }
         gift(84, 394, 38, 28, '#2E7D4F', '#E53935');
         gift(216, 398, 34, 24, '#3F7CD8', '#FFC93C');
-        gift(138, 406, 28, 20, '#D4A017', '#C62828');
+        gift(256, 406, 26, 18, '#D4A017', '#C62828');
 
         // 立体的な星(面ごとに明るさを変える)
-        var sx = 170, sy = 30, ro = 19, ri = 8.5, pts = [], m;
+        var sx = 170, sy = 30, ro = 23, ri = 10, pts = [], m;
         for (m = 0; m < 10; m++) {
             var ang = -Math.PI / 2 + m * Math.PI / 5, rd = m % 2 ? ri : ro;
             pts.push({ x: sx + Math.cos(ang) * rd, y: sy + Math.sin(ang) * rd });
         }
-        near.push('<circle class="bulb" cx="170" cy="30" r="36" fill="url(#ts)"/>');
+        near.push('<circle class="bulb" cx="170" cy="30" r="42" fill="url(#ts)"/>');
         for (m = 0; m < 10; m += 2) {
             var o = pts[m], pv = pts[(m + 9) % 10], nx = pts[(m + 1) % 10];
             near.push('<polygon points="' + f(sx) + ',' + f(sy) + ' ' + f(o.x) + ',' + f(o.y) + ' ' + f(pv.x) + ',' + f(pv.y) + '" fill="#FFE57F"/>');
