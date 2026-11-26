@@ -7,10 +7,13 @@
     // ★ 表示する期間(月日を MMDD の数字で)
     var XMAS_START = 1125, XMAS_END = 1226;   // クリスマス演出
     var NY_START = 1230, NY_END = 103;        // 新年演出(12/30〜1/3。年をまたぐ)
+    var PAGE_START = 1201, PAGE_END = 1226;   // 特設ページ(/season)の期間。app.py の SEASON_OPEN_MD / SEASON_CLOSE_MD と合わせる
     var KEY = 'talk_ch_season';
     var OLD_KEY = 'talk_ch_xmas';   // 旧名(ファイル名変更前に押したON/OFFを引き継ぐ)
 
     var root = document.documentElement;
+    var ICON_TREE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5Q15.5 7 16.5 9.5H15Q19 13 20 15.5H18.5Q22 18.5 22.5 21H1.5Q2 18.5 5.5 15.5H4Q5 13 9 9.5H7.5Q8.5 7 12 2.5Z"/><rect x="10.7" y="21" width="2.6" height="2.5" rx="0.6"/></svg>';
+    var ICON_LANTERN = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="2.5" width="8" height="2.2" rx="1"/><path d="M7.6 4.7Q3.6 12 7.6 19.3H16.4Q20.4 12 16.4 4.7Z"/><rect x="8" y="19.3" width="8" height="2.2" rx="1"/><path d="M12 21.5V24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
 
     var now0 = new Date();
     var v0 = (now0.getMonth() + 1) * 100 + now0.getDate();
@@ -167,12 +170,12 @@
             var diff = target - now;
             box.classList.toggle('is-done', diff <= 0);
             if (diff <= 0) {
-                label.textContent = ny ? '🎍 HAPPY NEW YEAR！' + target.getFullYear() : '🎅 Merry Christmas!';
+                label.textContent = ny ? 'HAPPY NEW YEAR！' + target.getFullYear() : 'Merry Christmas!';
                 time.hidden = true;
                 return;
             }
             var s = Math.floor(diff / 1000);
-            label.textContent = ny ? '🎍 新年まで' : '🎄 クリスマスまで';
+            label.textContent = ny ? '新年まで' : 'クリスマスまで';
             time.hidden = false;
             days.textContent = Math.floor(s / 86400);
             hms.textContent = pad(Math.floor(s % 86400 / 3600)) + ':' + pad(Math.floor(s % 3600 / 60)) + ':' + pad(s % 60);
@@ -211,13 +214,17 @@
         btn = document.createElement('button');
         btn.type = 'button';
         btn.id = 'season-toggle';
-        btn.textContent = ny ? '🎍' : '🎄';
+        btn.innerHTML = ny ? ICON_LANTERN : ICON_TREE;   // 絵文字ではなく、曲線で描いた単色のアイコン
         btn.title = (ny ? '新年' : 'クリスマス') + '演出 ON/OFF';
         btn.setAttribute('aria-label', (ny ? '新年' : 'クリスマス') + '演出のON/OFF');
 
         document.body.appendChild(garland);
         document.body.appendChild(cv);
         document.body.appendChild(btn);
+
+        // ロビーの特設ページへのリンク(期間中だけ表示。ON/OFFボタンとは無関係)
+        var pl = document.getElementById('season-link');
+        if (pl && season === 'xmas' && (fm || (v0 >= PAGE_START && v0 <= PAGE_END))) pl.hidden = false;
 
         resize();
         buildGarland();
