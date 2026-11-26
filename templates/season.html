@@ -5,6 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="robots" content="noindex">
+    <meta name="theme-color" content="#0B1B38">
     <title>クリスマス特設ページ | talk-ch</title>
     <link rel="icon" href="{{ url_for('static', path='favicon.webp') }}" type="image/webp">
     <link rel="apple-touch-icon" href="{{ url_for('static', path='apple-touch-icon.png') }}">
@@ -116,6 +117,44 @@
 
         .closed-box { text-align: center; padding: 56px 16px; }
         @media (prefers-reduced-motion: reduce) { .door.today { animation: none; } #tree .bulb, #tree .snow, #tree .sw, #tree .par { animation: none; } }
+
+        /* ---- 全体のデザイン: 区切りをなくして、夜空のひとつながりのページに ---- */
+        body {
+            --bg: #0B1B38; --card-bg: rgba(255,255,255,0.06); --card-border: rgba(255,255,255,0.14);
+            --text: #F4F7FF; --text-muted: #C7D3EC; --text-faint: #93A5C6;
+            --primary: #D9363E; --primary-hover: #B82B32; --primary-soft: rgba(255,201,60,0.13);
+            min-height: 100vh;
+            background: radial-gradient(120% 55% at 50% 0%, #22497F 0%, rgba(34,73,127,0) 70%), linear-gradient(180deg, #0B1B38 0%, #102849 50%, #153456 100%);
+        }
+        body::before {
+            content: ''; position: fixed; inset: 0; z-index: 0; pointer-events: none; opacity: 0.55;
+            background-image: radial-gradient(2px 2px at 20px 30px, #fff, transparent), radial-gradient(1.5px 1.5px at 90px 80px, #fff, transparent), radial-gradient(2.5px 2.5px at 160px 20px, rgba(255,255,255,0.8), transparent), radial-gradient(1.5px 1.5px at 60px 140px, #fff, transparent), radial-gradient(2px 2px at 130px 170px, rgba(255,255,255,0.8), transparent);
+            background-size: 200px 200px; animation: drift 26s linear infinite;
+        }
+        @keyframes drift { to { background-position: 60px 220px; } }
+        .wrap { position: relative; z-index: 1; }
+        a, .back { color: #FFD76A; }
+        h1 { text-align: center; font-size: 1.8em; letter-spacing: 0.06em; background: linear-gradient(90deg, #FFE082, #FFFFFF 50%, #FFE082); -webkit-background-clip: text; background-clip: text; color: transparent; }
+        .sub { text-align: center; margin-bottom: 32px; }
+        .card { background: none; border: 0; border-radius: 0; padding: 0; margin-bottom: 52px; animation: rise 0.7s ease-out both; }
+        #wish-card { animation-delay: 0.1s; } #advent-card { animation-delay: 0.2s; } #list-card { animation-delay: 0.3s; }
+        @keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+        .card h2 { text-align: center; font-size: 1.25em; letter-spacing: 0.08em; }
+        .card h2::before, .card h2::after { content: '\2726'; color: #FFC93C; font-size: 0.65em; margin: 0 0.7em; vertical-align: 0.12em; }
+        .card .lead { text-align: center; }
+        .tree-box { max-width: 460px; }
+        .wish-view { background: rgba(255,255,255,0.08); border-radius: 16px; }
+        .wish-form textarea { background: rgba(255,255,255,0.07); border-color: rgba(255,255,255,0.2); }
+        .wish-form textarea::placeholder { color: var(--text-faint); }
+        .btn { background: linear-gradient(180deg, #E8484F, #C62F37); box-shadow: 0 4px 14px rgba(217,54,62,0.35); }
+        .btn:hover { background: linear-gradient(180deg, #F0575D, #D13740); }
+        .btn.ghost { background: transparent; box-shadow: none; border-color: rgba(255,255,255,0.3); color: var(--text-muted); }
+        .door { border-radius: 12px; box-shadow: 0 6px 16px rgba(0,0,0,0.28); }
+        .wish-list li { background: rgba(255,255,255,0.06); border: 0; border-radius: 12px; }
+        .icon svg { color: #FFC93C; }
+        .overlay { backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+        .modal { background: #16294A; border: 1px solid rgba(255,255,255,0.14); box-shadow: 0 20px 60px rgba(0,0,0,0.5); }
+        @media (prefers-reduced-motion: reduce) { body::before, .card { animation: none; } }
     </style>
 
     <link rel="stylesheet" href="/static/season.css?v=20261126a">
@@ -285,7 +324,7 @@
         var defs = '<defs>' +
             '<linearGradient id="sk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0B1B38"/><stop offset="0.65" stop-color="#1B3A66"/><stop offset="1" stop-color="#3B6A9C"/></linearGradient>' +
             '<radialGradient id="au" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#FFE9A8" stop-opacity="0.24"/><stop offset="1" stop-color="#FFE9A8" stop-opacity="0"/></radialGradient>' +
-            '<linearGradient id="gs" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F4F8FF"/><stop offset="1" stop-color="#B9CCE6"/></linearGradient>' +
+            '<radialGradient id="gs" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#F4F8FF"/><stop offset="0.6" stop-color="#C9D9F0" stop-opacity="0.9"/><stop offset="1" stop-color="#9DB6D9" stop-opacity="0"/></radialGradient>' +
             '<linearGradient id="tg" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#2F9A52"/><stop offset="0.42" stop-color="#1B7239"/><stop offset="1" stop-color="#0A3319"/></linearGradient>' +
             '<linearGradient id="tr" x1="0" y1="0" x2="1" y2="0"><stop offset="0.4" stop-color="#001A08" stop-opacity="0"/><stop offset="1" stop-color="#001A08" stop-opacity="0.5"/></linearGradient>' +
             '<linearGradient id="gd" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FFE082"/><stop offset="0.5" stop-color="#FFC93C"/><stop offset="1" stop-color="#C98F0A"/></linearGradient>' +
@@ -299,12 +338,11 @@
 
         // 背景: 夜空・ほんのり光るオーラ・星・雪の地面
         bg.push(defs);
-        bg.push('<rect x="-12" y="-12" width="364" height="464" fill="url(#sk)"/>');
-        bg.push('<ellipse cx="170" cy="215" rx="190" ry="215" fill="url(#au)"/>');
+        bg.push('<ellipse cx="170" cy="215" rx="170" ry="215" fill="url(#au)"/>');
         for (i = 0; i < 26; i++) {
             bg.push('<circle class="' + (i % 3 ? '' : 'bulb ' + 'bc'.charAt(i % 2)) + '" cx="' + f(R() * 340) + '" cy="' + f(R() * 230) + '" r="' + f(0.5 + R() * 1.1) + '" fill="#fff" opacity="' + f(0.45 + R() * 0.5) + '"/>');
         }
-        far.push('<path d="M-12 418Q85 398 170 408T352 402V452H-12Z" fill="url(#gs)"/>');
+        far.push('<ellipse cx="170" cy="410" rx="185" ry="30" fill="url(#gs)"/>');
         far.push('<ellipse cx="170" cy="418" rx="150" ry="12" fill="rgba(10,30,70,0.35)"/>');
         far.push('<rect x="156" y="378" width="28" height="16" fill="url(#tt)"/>');
 
