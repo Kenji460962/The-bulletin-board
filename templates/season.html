@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <script src="/static/bbs_fp.js" defer></script>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex">
+    <title>クリスマス特設ページ | talk-ch</title>
+    <link rel="icon" href="{{ url_for('static', path='favicon.webp') }}" type="image/webp">
+    <link rel="apple-touch-icon" href="{{ url_for('static', path='apple-touch-icon.png') }}">
+
+    <script>
+        (function () {
+            try {
+                if (localStorage.getItem('talk_ch_theme') === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+                var fs = parseFloat(localStorage.getItem('talk_ch_font_scale'));
+                if (fs >= 0.7 && fs <= 1.6) document.documentElement.style.setProperty('--fs-scale', fs);
+            } catch (e) {}
+        })();
+    </script>
+
+    <style>
+        :root {
+            --bg: #F6F8FA; --card-bg: #FFFFFF; --card-border: #E5E7EB;
+            --text: #111827; --text-muted: #475569; --text-faint: #64748B;
+            --primary: #2563EB; --primary-hover: #1D4ED8; --primary-soft: #EFF4FE;
+            --red: #DC2626; --radius: 8px;
+        }
+        html[data-theme="dark"] {
+            --bg: #0F1115; --card-bg: #16181D; --card-border: #2A2D34;
+            --text: #E5E7EB; --text-muted: #CBD5E1; --text-faint: #94A3B8;
+            --primary: #5B93F5; --primary-hover: #7CA8F8; --primary-soft: rgba(91, 147, 245, 0.12);
+        }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0; background: var(--bg); color: var(--text);
+            font-family: 'Inter', "Hiragino Kaku Gothic ProN", "Yu Gothic", "MS PGothic", sans-serif;
+            font-size: calc(16px * var(--fs-scale, 1)); line-height: 1.65;
+        }
+        a { color: var(--primary); }
+        .wrap { max-width: 760px; margin: 0 auto; padding: 24px 16px 80px; }
+        .back { display: inline-block; margin-bottom: 8px; font-size: 0.9em; text-decoration: none; font-weight: 600; }
+        h1 { font-size: 1.6em; margin: 0 0 4px; line-height: 1.3; }
+        .sub { color: var(--text-muted); margin: 0 0 20px; font-size: 0.95em; }
+        .card { background: var(--card-bg); border: 1px solid var(--card-border); border-radius: var(--radius); padding: 18px; margin-bottom: 20px; }
+        .card h2 { font-size: 1.15em; margin: 0 0 4px; }
+        .card .lead { color: var(--text-muted); font-size: 0.9em; margin: 0 0 14px; }
+        .nobreak { white-space: nowrap; }
+        .preview-banner { background: #FEF3E2; color: #92400E; border: 1px solid #F59E0B; border-radius: var(--radius); padding: 8px 12px; margin-bottom: 16px; font-size: 0.9em; }
+
+        /* ---- ツリー ---- */
+        .tree-box { max-width: 420px; margin: 0 auto; }
+        #tree { width: 100%; height: auto; display: block; }
+        #tree .par { transition: transform .25s ease-out; }
+        #tree .bulb { animation: bulb 2.6s ease-in-out infinite; }
+        #tree .bulb.b { animation-delay: -0.9s; }
+        #tree .bulb.c { animation-delay: -1.8s; }
+        @keyframes bulb { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+        #tree .card-g { cursor: pointer; outline: none; }
+        #tree .card-g:focus-visible rect.tag, #tree .card-g.sel rect.tag { stroke: #fff; stroke-width: 2.2; }
+        #tree .card-g.mine rect.tag { stroke: #FFD54F; stroke-width: 2; }
+        .wish-view { min-height: 3.2em; text-align: center; padding: 10px 14px; margin-top: 6px; border-radius: var(--radius); background: var(--primary-soft); color: var(--text); font-weight: 600; word-break: break-word; }
+        .wish-view.empty { color: var(--text-faint); font-weight: 400; }
+        .wish-count { text-align: center; color: var(--text-faint); font-size: 0.85em; margin-top: 6px; }
+
+        /* ---- 願い事フォーム ---- */
+        .wish-form textarea { width: 100%; min-height: 76px; resize: vertical; padding: 10px 12px; border: 1px solid var(--card-border); border-radius: var(--radius); background: var(--bg); color: var(--text); font: inherit; }
+        .wish-form .row { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+        .wish-form .counter { margin-left: auto; font-size: 0.85em; color: var(--text-faint); }
+        .btn { border: 0; border-radius: 6px; padding: 9px 16px; font: inherit; font-weight: 700; cursor: pointer; background: var(--primary); color: #fff; }
+        .btn:hover { background: var(--primary-hover); }
+        .btn:disabled { opacity: 0.5; cursor: default; }
+        .btn.ghost { background: transparent; color: var(--text-muted); border: 1px solid var(--card-border); }
+        .btn.small { padding: 4px 10px; font-size: 0.8em; }
+
+        /* ---- アドベントカレンダー ---- */
+        .doors { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+        .door { position: relative; aspect-ratio: 1 / 1; border-radius: 8px; border: 2px solid transparent; color: #fff; font: inherit; font-weight: 800; font-size: 1.25em; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; padding: 0; }
+        .door.r { background: linear-gradient(145deg, #D32F2F, #A31515); }
+        .door.g { background: linear-gradient(145deg, #2E9B50, #1B6B38); }
+        .door small { font-size: 0.5em; font-weight: 700; margin-top: 3px; opacity: 0.95; }
+        .door.locked { opacity: 0.4; cursor: not-allowed; filter: grayscale(0.4); }
+        .door.opened { background: var(--primary-soft); color: var(--text); border-color: #D4A017; }
+        .door.today { border-color: #FFD54F; box-shadow: 0 0 0 3px rgba(255, 213, 79, 0.55); animation: pulse 1.8s ease-in-out infinite; }
+        @keyframes pulse { 0%, 100% { box-shadow: 0 0 0 3px rgba(255, 213, 79, 0.55); } 50% { box-shadow: 0 0 0 7px rgba(255, 213, 79, 0.15); } }
+        .advent-note { color: var(--text-faint); font-size: 0.85em; margin-top: 10px; }
+
+        /* ---- みんなの願い事 ---- */
+        .wish-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+        .wish-list li { display: flex; align-items: flex-start; gap: 8px; padding: 8px 12px; border: 1px solid var(--card-border); border-radius: var(--radius); background: var(--bg); word-break: break-word; }
+        .wish-list li .t { flex: 1; }
+        .wish-list li .mine-badge { font-size: 0.7em; font-weight: 700; color: #92400E; background: #FEF3E2; border-radius: 4px; padding: 1px 6px; white-space: nowrap; }
+
+        /* ---- モーダル・トースト ---- */
+        .overlay { position: fixed; inset: 0; z-index: 200; background: rgba(0, 0, 0, 0.55); display: none; align-items: center; justify-content: center; padding: 16px; }
+        .overlay.show { display: flex; }
+        .modal { background: var(--card-bg); color: var(--text); border-radius: 12px; padding: 24px 22px; max-width: 360px; width: 100%; text-align: center; }
+        .modal .big { line-height: 1; }
+        .icon svg { width: 1em; height: 1em; fill: currentColor; color: var(--primary); display: block; margin: 0 auto; }
+        .modal .icon svg { width: 44px; height: 44px; }
+        .closed-box .icon svg { width: 56px; height: 56px; }
+        .modal h3 { margin: 6px 0; font-size: 1.15em; }
+        .modal p { margin: 6px 0 16px; color: var(--text-muted); }
+        .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 300; background: #111827; color: #fff; padding: 10px 18px; border-radius: 10px; font-size: 0.9em; max-width: calc(100vw - 32px); opacity: 0; pointer-events: none; transition: opacity .25s; text-align: center; }
+        .toast.show { opacity: 1; }
+
+        .closed-box { text-align: center; padding: 56px 16px; }
+        @media (prefers-reduced-motion: reduce) { .door.today { animation: none; } #tree .bulb { animation: none; } }
+    </style>
+
+    <link rel="stylesheet" href="/static/season.css?v=20261126a">
+    <script src="/static/season.js?v=20261126a"></script>
+</head>
+<body>
+<div class="wrap">
+    <a class="back" href="/">← ロビーへもどる</a>
+
+{% if closed %}
+    <div class="card closed-box">
+        <div class="big icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5Q15.5 7 16.5 9.5H15Q19 13 20 15.5H18.5Q22 18.5 22.5 21H1.5Q2 18.5 5.5 15.5H4Q5 13 9 9.5H7.5Q8.5 7 12 2.5Z"/><rect x="10.7" y="21" width="2.6" height="2.5" rx="0.6"/></svg></div>
+        <h1>クリスマス特設ページは、いまはお休み中です</h1>
+        <p class="sub">毎年12月1日〜12月26日だけの期間限定ページです。<br>また12月に会いましょう！</p>
+        <p><a href="/">ロビーへもどる</a></p>
+    </div>
+{% else %}
+    {% if preview %}<div class="preview-banner">期間外のため、運営スタッフ向けのプレビュー表示です(一般の方にはお休み中の画面が出ます)。</div>{% endif %}
+    <h1>クリスマス特設ページ</h1>
+    <p class="sub">12/1〜12/26 の期間限定。窓を開けてポイントをもらったり、願い事をツリーにかけたりできます。</p>
+
+    <!-- ===== 願いのツリー ===== -->
+    <section class="card" id="tree-card">
+        <h2>願いのツリー</h2>
+        <p class="lead">みんなの願い事がカードになってツリーに下がります。カードをタップすると読めます。</p>
+        <div class="tree-box">
+            <svg id="tree" viewBox="0 0 340 440" role="img" aria-label="願い事のカードが下がったクリスマスツリー">
+                <g id="tree-art"></g>
+                <g id="cards" class="par" data-d="7"></g>
+            </svg>
+        </div>
+        <div class="wish-view empty" id="wish-view" aria-live="polite">カードをタップすると、願い事が読めます</div>
+        <div class="wish-count" id="wish-count"></div>
+    </section>
+
+    <!-- ===== 願い事を書く ===== -->
+    <section class="card" id="wish-card">
+        <h2>願い事をかける</h2>
+        <p class="lead">1人1枚。名前は出ません(匿名)。期間中は書き直せます。</p>
+        <div id="wish-form-area"></div>
+    </section>
+
+    <!-- ===== アドベントカレンダー ===== -->
+    <section class="card" id="advent-card">
+        <h2>アドベントカレンダー</h2>
+        <p class="lead" id="advent-lead"></p>
+        <div class="doors" id="doors"></div>
+        <p class="advent-note" id="advent-note"></p>
+    </section>
+
+    <!-- ===== みんなの願い事 ===== -->
+    <section class="card" id="list-card">
+        <h2>みんなの願い事</h2>
+        <p class="lead">新しい順に表示しています。</p>
+        <ul class="wish-list" id="wish-list"></ul>
+    </section>
+{% endif %}
+</div>
+
+<div class="overlay" id="overlay" role="dialog" aria-modal="true">
+    <div class="modal">
+        <div class="big icon" id="m-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="10.5" width="17" height="11" rx="1.6"/><rect x="2.5" y="7.5" width="19" height="3.6" rx="1.2"/><path d="M12 7.5V21.5" fill="none" stroke="var(--card-bg)" stroke-width="2"/><path d="M12 7.5C8.6 7.5 7 3.6 9.8 3.6 11.5 3.6 12 5.6 12 7.5ZM12 7.5C15.4 7.5 17 3.6 14.2 3.6 12.5 3.6 12 5.6 12 7.5Z"/></svg></div>
+        <h3 id="m-title"></h3>
+        <p id="m-body"></p>
+        <button type="button" class="btn" id="m-close">とじる</button>
+    </div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+{% if not closed %}
+<script>
+(function () {
+    'use strict';
+    var WISH_MAX = {{ wish_max }};
+    var WISH_POINTS = {{ wish_points }};
+    var state = null;
+    var COLORS = ['#E53935', '#FBC02D', '#42A5F5', '#FAFAFA', '#EC407A', '#AB47BC'];
+
+    function $(id) { return document.getElementById(id); }
+    function el(tag, cls, text) {
+        var e = document.createElement(tag);
+        if (cls) e.className = cls;
+        if (text != null) e.textContent = text;
+        return e;
+    }
+    function svgEl(name, attrs) {
+        var e = document.createElementNS('http://www.w3.org/2000/svg', name);
+        for (var k in attrs) e.setAttribute(k, attrs[k]);
+        return e;
+    }
+    function api(url, method, body) {
+        var opt = { method: method || 'GET', credentials: 'same-origin' };
+        if (body !== undefined) { opt.headers = { 'Content-Type': 'application/json' }; opt.body = JSON.stringify(body); }
+        return fetch(url, opt).then(function (r) {
+            return r.json().catch(function () { return {}; }).then(function (d) { d._status = r.status; return d; });
+        });
+    }
+
+    var toastTimer = 0;
+    function toast(msg) {
+        var t = $('toast');
+        t.textContent = msg;
+        t.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () { t.classList.remove('show'); }, 3200);
+    }
+    function showModal(title, body) {
+        $('m-title').textContent = title;
+        $('m-body').textContent = body || '';
+        $('overlay').classList.add('show');
+        $('m-close').focus();
+    }
+    $('m-close').addEventListener('click', function () { $('overlay').classList.remove('show'); });
+    $('overlay').addEventListener('click', function (e) { if (e.target === this) this.classList.remove('show'); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') $('overlay').classList.remove('show'); });
+
+    /* ---------- ツリー ---------- */
+    function rng(seed) {
+        var a = seed >>> 0;
+        return function () {
+            a = (a + 0x6D2B79F5) | 0;
+            var t = Math.imul(a ^ (a >>> 15), 1 | a);
+            t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+            return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+    }
+    /* ---------- ツリーの絵(SVGを計算で組み立てる。乱数は固定なので毎回同じ形) ---------- */
+    function treeSVG() {
+        var R = rng(20261225), CX = 170, far = [], mid = [], near = [];
+        var tiers = [
+            { a: 48,  b: 128, w: 54 },
+            { a: 86,  b: 192, w: 80 },
+            { a: 128, b: 262, w: 106 },
+            { a: 176, b: 328, w: 130 },
+            { a: 226, b: 374, w: 150 }
+        ];
+        function f(n) { return n.toFixed(1); }
+        // 枝の下端(とがった先端をつないだ、ぎざぎざの縁)
+        function edge(t, dy) {
+            var y = t.b + dy, n = Math.max(4, Math.round(t.w / 13)), tips = [], i;
+            for (i = 0; i <= n; i++) {
+                var tipY = (i === 0 || i === n) ? y : y + (i % 2 ? 8 : 1) + R() * 4;
+                tips.push({ x: CX + t.w - 2 * t.w * i / n, y: tipY });
+            }
+            var d = 'M' + f(tips[0].x) + ' ' + f(tips[0].y);
+            for (i = 1; i <= n; i++) {
+                var mx = (tips[i - 1].x + tips[i].x) / 2, my = Math.min(tips[i - 1].y, tips[i].y) - 24;
+                d += 'Q' + f(mx) + ' ' + f(my) + ' ' + f(tips[i].x) + ' ' + f(tips[i].y);
+            }
+            return { d: d, right: tips[0], left: tips[n] };
+        }
+        far.push('<defs>' +
+            '<linearGradient id="tg" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#46B26B"/><stop offset="0.42" stop-color="#2F9A52"/><stop offset="1" stop-color="#124F28"/></linearGradient>' +
+            '<linearGradient id="tt" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#7A5535"/><stop offset="1" stop-color="#3E2A18"/></linearGradient>' +
+            '<radialGradient id="tk" cx="0.5" cy="0.4" r="0.7"><stop offset="0" stop-color="#E24A4A"/><stop offset="1" stop-color="#8A1A1A"/></radialGradient>' +
+            '<radialGradient id="ts" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#FFF59D" stop-opacity="0.85"/><stop offset="1" stop-color="#FFF59D" stop-opacity="0"/></radialGradient>' +
+            '</defs>');
+        far.push('<ellipse cx="170" cy="420" rx="150" ry="12" fill="rgba(0,0,0,0.2)"/>');
+        far.push('<rect x="156" y="378" width="28" height="16" fill="url(#tt)"/>');
+
+        // 下の段から順に重ねる(上の段が下の段に影を落とす)
+        for (var k = tiers.length - 1; k >= 0; k--) {
+            var t = tiers[k], e = edge(t, 0), sh = edge(t, 11);
+            if (k < tiers.length - 1) {
+                // 上の段が下の段に落とす影(下の段の形でクリップして、はみ出さないようにする)
+                mid.push('<path clip-path="url(#c' + (k + 1) + ')" d="M' + CX + ' ' + (t.a + 11) + 'L' + f(sh.right.x) + ' ' + f(sh.right.y) + sh.d.slice(sh.d.indexOf('Q')) + 'Z" fill="rgba(0,20,8,0.42)"/>');
+            }
+            var td = 'M' + CX + ' ' + t.a + 'L' + e.d.slice(1) + 'Z';
+            mid.push('<clipPath id="c' + k + '"><path d="' + td + '"/></clipPath>');
+            mid.push('<path d="' + td + '" fill="url(#tg)"/>');
+            // 針葉のきめ(明るい線と暗い線)
+            var pl = '', pd = '';
+            for (var i = 0; i < 34 + k * 8; i++) {
+                var y = t.a + 10 + R() * (t.b - t.a - 14), p = (y - t.a) / (t.b - t.a);
+                var hw = p * t.w - 8, x = CX + (R() * 2 - 1) * hw, dir = x < CX ? -1 : 1, len = 7 + R() * 7;
+                var seg = 'M' + f(x) + ' ' + f(y) + 'l' + f(dir * len) + ' ' + f(len * 0.5);
+                if (R() < 0.5) pl += seg; else pd += seg;
+            }
+            mid.push('<path d="' + pl + '" stroke="rgba(200,255,210,0.28)" stroke-width="1.4" stroke-linecap="round" fill="none"/>');
+            mid.push('<path d="' + pd + '" stroke="rgba(0,35,15,0.32)" stroke-width="1.4" stroke-linecap="round" fill="none"/>');
+            // 左側のハイライトと、枝先の雪
+            mid.push('<path d="M' + CX + ' ' + t.a + 'L' + f(CX - t.w) + ' ' + t.b + '" stroke="rgba(255,255,255,0.22)" stroke-width="2" fill="none"/>');
+            mid.push('<path d="' + e.d + '" stroke="rgba(255,255,255,0.6)" stroke-width="2.2" stroke-dasharray="8 12" stroke-linecap="round" fill="none"/>');
+        }
+
+        // 金のモール(ゆるくたれる)と電飾
+        var BULB = ['#FF5252', '#FFD54F', '#4FC3F7', '#69F0AE', '#FF80AB'];
+        var bi = 0;
+        tiers.forEach(function (t) {
+            var y1 = t.b - 30, hw1 = (y1 - t.a) / (t.b - t.a) * t.w - 6;
+            var d1 = 'M' + f(CX - hw1) + ' ' + f(y1) + 'Q' + CX + ' ' + f(y1 + 26) + ' ' + f(CX + hw1) + ' ' + f(y1);
+            near.push('<path d="' + d1 + '" transform="translate(0 2)" stroke="rgba(0,0,0,0.28)" stroke-width="3.4" fill="none" stroke-linecap="round"/>');
+            near.push('<path d="' + d1 + '" stroke="#FFC93C" stroke-width="3.2" fill="none" stroke-linecap="round"/>');
+            near.push('<path d="' + d1 + '" stroke="#FFF8E1" stroke-width="1" stroke-dasharray="2 6" fill="none" stroke-linecap="round"/>');
+            var y2 = y1 - 18, hw2 = (y2 - t.a) / (t.b - t.a) * t.w - 6;
+            var n = Math.max(3, Math.round(hw2 * 2 / 24));
+            for (var j = 0; j < n; j++) {
+                var u = (j + 0.5) / n;
+                var bx = (1 - u) * (1 - u) * (CX - hw2) + 2 * (1 - u) * u * CX + u * u * (CX + hw2);
+                var by = (1 - u) * (1 - u) * y2 + 2 * (1 - u) * u * (y2 + 22) + u * u * y2;
+                var c = BULB[bi++ % BULB.length];
+                near.push('<g class="bulb ' + 'abc'.charAt(bi % 3) + '"><circle cx="' + f(bx) + '" cy="' + f(by) + '" r="7" fill="' + c + '" opacity="0.28"/>' +
+                    '<circle cx="' + f(bx) + '" cy="' + f(by) + '" r="2.8" fill="' + c + '"/>' +
+                    '<circle cx="' + f(bx - 0.8) + '" cy="' + f(by - 0.8) + '" r="0.9" fill="#fff" opacity="0.85"/></g>');
+            }
+        });
+
+        // ツリースカートとプレゼント
+        near.push('<ellipse cx="170" cy="392" rx="128" ry="20" fill="url(#tk)"/>');
+        near.push('<ellipse cx="170" cy="392" rx="128" ry="20" fill="none" stroke="#FFF" stroke-width="4" opacity="0.92"/>');
+        function gift(x, y, w, h, c, rb) {
+            near.push('<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="2" fill="' + c + '"/>');
+            near.push('<rect x="' + (x + w * 0.68) + '" y="' + y + '" width="' + (w * 0.32) + '" height="' + h + '" rx="2" fill="rgba(0,0,0,0.22)"/>');
+            near.push('<rect x="' + (x - 2) + '" y="' + (y - 5) + '" width="' + (w + 4) + '" height="7" rx="2" fill="' + c + '" stroke="rgba(0,0,0,0.2)" stroke-width="0.8"/>');
+            near.push('<rect x="' + (x + w / 2 - 2.5) + '" y="' + (y - 5) + '" width="5" height="' + (h + 5) + '" fill="' + rb + '"/>');
+            near.push('<ellipse cx="' + (x + w / 2 - 5) + '" cy="' + (y - 8) + '" rx="5.5" ry="3.2" transform="rotate(-25 ' + (x + w / 2 - 5) + ' ' + (y - 8) + ')" fill="' + rb + '"/>');
+            near.push('<ellipse cx="' + (x + w / 2 + 5) + '" cy="' + (y - 8) + '" rx="5.5" ry="3.2" transform="rotate(25 ' + (x + w / 2 + 5) + ' ' + (y - 8) + ')" fill="' + rb + '"/>');
+        }
+        gift(84, 394, 38, 28, '#2E7D4F', '#E53935');
+        gift(216, 398, 34, 24, '#3F7CD8', '#FFC93C');
+        gift(138, 406, 28, 20, '#D4A017', '#C62828');
+
+        // 立体的な星(面ごとに明るさを変える)
+        var sx = 170, sy = 30, ro = 19, ri = 8.5, pts = [], m;
+        for (m = 0; m < 10; m++) {
+            var ang = -Math.PI / 2 + m * Math.PI / 5, rr = m % 2 ? ri : ro;
+            pts.push({ x: sx + Math.cos(ang) * rr, y: sy + Math.sin(ang) * rr });
+        }
+        near.push('<circle cx="170" cy="30" r="36" fill="url(#ts)"/>');
+        for (m = 0; m < 10; m += 2) {
+            var o = pts[m], pv = pts[(m + 9) % 10], nx = pts[(m + 1) % 10];
+            near.push('<polygon points="' + f(sx) + ',' + f(sy) + ' ' + f(o.x) + ',' + f(o.y) + ' ' + f(pv.x) + ',' + f(pv.y) + '" fill="#FFE57F"/>');
+            near.push('<polygon points="' + f(sx) + ',' + f(sy) + ' ' + f(o.x) + ',' + f(o.y) + ' ' + f(nx.x) + ',' + f(nx.y) + '" fill="#E0A800"/>');
+        }
+
+        return '<g class="par" data-d="2">' + far.join('') + '</g><g class="par" data-d="4">' + mid.join('') + '</g><g class="par" data-d="7">' + near.join('') + '</g>';
+    }
+
+    // カードのidからの擬似乱数で置き場所を決める(同じカードは毎回同じ場所。重なりにくい位置を選ぶ)
+    function layout(list) {
+        var placed = [];
+        return list.map(function (w) {
+            var r = rng(w.id * 2654435761);
+            var best = null, bd = -1;
+            for (var k = 0; k < 24; k++) {
+                var y = 100 + r() * 240;
+                var hw = (y - 48) * 0.43 - 16;
+                var x = 170 + (r() * 2 - 1) * hw;
+                var md = 1e9;
+                for (var i = 0; i < placed.length; i++) {
+                    var dx = placed[i].x - x, dy = placed[i].y - y, d = dx * dx + dy * dy;
+                    if (d < md) md = d;
+                }
+                if (md > bd) { bd = md; best = { x: x, y: y }; }
+            }
+            placed.push(best);
+            return { w: w, x: best.x, y: best.y };
+        });
+    }
+    function selectWish(w, g) {
+        var prev = document.querySelector('#cards .card-g.sel');
+        if (prev) prev.classList.remove('sel');
+        if (g) g.classList.add('sel');
+        var v = $('wish-view');
+        v.classList.remove('empty');
+        v.textContent = '「' + w.text + '」';
+    }
+    function renderTree() {
+        var box = $('cards');
+        while (box.firstChild) box.removeChild(box.firstChild);
+        var list = state.wishes.slice().sort(function (a, b) { return a.id - b.id; });
+        layout(list).forEach(function (p) {
+            var g = svgEl('g', { 'class': 'card-g' + (p.w.mine ? ' mine' : ''), transform: 'translate(' + p.x.toFixed(1) + ' ' + p.y.toFixed(1) + ')', tabindex: '0', role: 'button' });
+            g.setAttribute('aria-label', '願い事のカード: ' + p.w.text);
+            g.appendChild(svgEl('rect', { x: -12, y: -12, width: 24, height: 32, fill: 'transparent' }));
+            g.appendChild(svgEl('line', { x1: 0, y1: -8, x2: 0, y2: 0, stroke: '#D4A017', 'stroke-width': 1 }));
+            g.appendChild(svgEl('rect', { x: -4.5, y: 2.5, width: 12, height: 16, rx: 2, fill: 'rgba(0,0,0,.3)' }));
+            g.appendChild(svgEl('rect', { 'class': 'tag', x: -6, y: 0, width: 12, height: 16, rx: 2, fill: COLORS[p.w.id % COLORS.length], stroke: 'rgba(0,0,0,.35)', 'stroke-width': 0.8 }));
+            g.appendChild(svgEl('circle', { cx: 0, cy: 3.5, r: 1.3, fill: 'rgba(0,0,0,.45)' }));
+            g.addEventListener('click', function () { selectWish(p.w, g); });
+            g.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectWish(p.w, g); } });
+            box.appendChild(g);
+        });
+        var total = state.wish_total || 0;
+        $('wish-count').textContent = total ? ('これまでに ' + total + ' 枚の願い事がかかりました' + (total > state.wishes.length ? '(ツリーには新しい' + state.wishes.length + '枚を表示)' : '')) : 'まだ願い事はありません。最初の1枚をかけてみませんか？';
+    }
+
+    /* ---------- 願い事フォーム ---------- */
+    function renderForm() {
+        var area = $('wish-form-area');
+        while (area.firstChild) area.removeChild(area.firstChild);
+        if (!state.logged_in) {
+            var p = el('p', null, 'ログインすると願い事をかけられます。 ');
+            var a = el('a', null, 'ログインする'); a.href = '/login';
+            p.appendChild(a); area.appendChild(p);
+            return;
+        }
+        if (!state.open) { area.appendChild(el('p', null, '期間外のため、いまは願い事をかけられません。')); return; }
+        var wrap = el('div', 'wish-form');
+        var ta = el('textarea'); ta.maxLength = WISH_MAX; ta.rows = 3;
+        ta.placeholder = '例: みんなが楽しく過ごせますように';
+        ta.value = state.my_wish || '';
+        var row = el('div', 'row');
+        var send = el('button', 'btn', state.my_wish ? '書き直す' : 'ツリーにかける' + (WISH_POINTS > 0 ? '（+' + WISH_POINTS + 'pt）' : ''));
+        send.type = 'button';
+        row.appendChild(send);
+        if (state.my_wish) {
+            var del = el('button', 'btn ghost', '取り下げる'); del.type = 'button';
+            del.addEventListener('click', function () {
+                if (!confirm('願い事を取り下げますか？')) return;
+                api('/api/season/wish', 'DELETE').then(function (d) {
+                    if (d.success) { toast('取り下げました'); load(); } else toast(d.error || '失敗しました');
+                });
+            });
+            row.appendChild(del);
+        }
+        var counter = el('span', 'counter', ta.value.length + ' / ' + WISH_MAX);
+        row.appendChild(counter);
+        ta.addEventListener('input', function () { counter.textContent = ta.value.length + ' / ' + WISH_MAX; });
+        send.addEventListener('click', function () {
+            send.disabled = true;
+            api('/api/season/wish', 'POST', { text: ta.value }).then(function (d) {
+                send.disabled = false;
+                if (d.success) {
+                    toast(d.updated ? '書き直しました' : ('ツリーにかけました' + (d.points ? ' +' + d.points + 'pt' : '')));
+                    load();
+                } else toast(d.error || '失敗しました');
+            }).catch(function () { send.disabled = false; toast('通信に失敗しました'); });
+        });
+        wrap.appendChild(ta); wrap.appendChild(row);
+        area.appendChild(wrap);
+    }
+
+    /* ---------- アドベントカレンダー ---------- */
+    function renderAdvent() {
+        var adv = state.advent;
+        var grid = $('doors');
+        while (grid.firstChild) grid.removeChild(grid.firstChild);
+        adv.days.forEach(function (d) {
+            var b = el('button', 'door ' + (d.day % 2 ? 'r' : 'g'));
+            b.type = 'button';
+            b.appendChild(document.createTextNode(String(d.day)));
+            if (d.status === 'opened') { b.classList.add('opened'); b.appendChild(el('small', null, '+' + d.points + 'pt')); b.setAttribute('aria-label', '12月' + d.day + '日の窓(開封済み)'); }
+            else if (d.status === 'locked') { b.classList.add('locked');  b.setAttribute('aria-label', '12月' + d.day + '日の窓(まだ開けられません)'); }
+            else { b.setAttribute('aria-label', '12月' + d.day + '日の窓を開ける'); }
+            if (d.day === adv.today_day && d.status !== 'locked') b.classList.add('today');
+            b.addEventListener('click', function () { onDoor(d); });
+            grid.appendChild(b);
+        });
+        var opened = adv.days.filter(function (d) { return d.status === 'opened'; }).length;
+        $('advent-lead').textContent = state.logged_in ? ('これまでに ' + opened + ' / ' + adv.days.length + ' 個の窓を開けました。') : 'ログインすると窓を開けてポイントがもらえます。';
+        $('advent-note').textContent = adv.allow_past ? '今日までの窓は、あとからでも開けられます。まだ来ていない日の窓は開けられません。' : 'その日の窓は、その日だけ開けられます。';
+    }
+    function onDoor(d) {
+        if (d.status === 'opened') { showModal('12/' + d.day + ' の窓', d.message + '（+' + d.points + 'pt 受け取り済み）'); return; }
+        if (d.status === 'locked') { toast('この窓はまだ開けられません'); return; }
+        if (!state.logged_in) { toast('ログインすると窓を開けられます'); return; }
+        api('/api/season/advent/open', 'POST', { day: d.day }).then(function (r) {
+            if (r.success) {
+                showModal('12/' + r.day + ' の窓を開けました！', '+' + r.points + ' pt\n' + (r.message || ''));
+                $('m-body').style.whiteSpace = 'pre-line';
+                load();
+            } else toast(r.error || '開けられませんでした');
+        }).catch(function () { toast('通信に失敗しました'); });
+    }
+
+    /* ---------- 願い事の一覧 ---------- */
+    function renderList() {
+        var ul = $('wish-list');
+        while (ul.firstChild) ul.removeChild(ul.firstChild);
+        if (!state.wishes.length) { ul.appendChild(el('li', null, 'まだ願い事はありません。')); return; }
+        state.wishes.forEach(function (w) {
+            var li = el('li');
+            li.appendChild(el('span', 't', w.text));
+            if (w.mine) li.appendChild(el('span', 'mine-badge', 'あなた'));
+            if (state.can_moderate) {
+                var h = el('button', 'btn ghost small', '非表示'); h.type = 'button';
+                h.addEventListener('click', function () {
+                    if (!confirm('この願い事をツリーから外しますか？')) return;
+                    api('/api/season/wish/' + w.id + '/hide', 'POST').then(function (d) { if (d.success) load(); else toast(d.error || '失敗しました'); });
+                });
+                li.appendChild(h);
+            }
+            ul.appendChild(li);
+        });
+    }
+
+    function load() {
+        return api('/api/season/state').then(function (d) {
+            if (!d.success) {
+                if (d.closed) { location.reload(); return; }
+                toast(d.error || '読み込みに失敗しました');
+                return;
+            }
+            state = d;
+            renderTree(); renderForm(); renderAdvent(); renderList();
+        }).catch(function () { toast('通信に失敗しました'); });
+    }
+    // ツリーの絵を組み立てる
+    $('tree-art').innerHTML = treeSVG();
+
+    // マウスを動かすと、奥・手前の層が少しずれて立体的に見える(スマホ・「動きを減らす」設定では無効)
+    (function () {
+        var box = document.querySelector('.tree-box');
+        var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (!box || reduce) return;
+        var pars = document.querySelectorAll('#tree .par'), raf = 0;
+        function setShift(nx, ny) {
+            for (var i = 0; i < pars.length; i++) {
+                var d = parseFloat(pars[i].getAttribute('data-d')) || 0;
+                pars[i].style.transform = 'translate(' + (-nx * d).toFixed(2) + 'px,' + (-ny * d * 0.4).toFixed(2) + 'px)';
+            }
+        }
+        box.addEventListener('pointermove', function (e) {
+            if (e.pointerType === 'touch') return;
+            var r = box.getBoundingClientRect();
+            var nx = Math.max(-1, Math.min(1, ((e.clientX - r.left) / r.width - 0.5) * 2));
+            var ny = Math.max(-1, Math.min(1, ((e.clientY - r.top) / r.height - 0.5) * 2));
+            if (raf) cancelAnimationFrame(raf);
+            raf = requestAnimationFrame(function () { setShift(nx, ny); });
+        });
+        box.addEventListener('pointerleave', function () { if (raf) cancelAnimationFrame(raf); setShift(0, 0); });
+    })();
+
+    load();
+})();
+</script>
+{% endif %}
+</body>
+</html>
