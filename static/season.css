@@ -33,8 +33,6 @@ html.season[data-theme="light"] {
 /* ---- ロゴ・タイトル ---- */
 html.season .lobby-title .accent,
 html.season .brand-name .accent { color: var(--season-red); }
-/* 絵文字だけが次の行に取り残されないよう、ノーブレークスペースでつなぐ */
-html.season .lobby-title::after { content: "\00a0🎄"; }
 
 /* Welcome下の線をキャンディケイン柄に */
 html.season .lobby-hero {
@@ -71,6 +69,7 @@ html.season .lobby-hero {
     font-size: 18px; line-height: 1; cursor: pointer; opacity: 0.8;
 }
 #season-toggle:hover, #season-toggle:focus-visible { opacity: 1; }
+#season-toggle svg { width: 18px; height: 18px; fill: currentColor; color: var(--primary); display: block; }
 #season-toggle.off { filter: grayscale(1); opacity: 0.55; }
 
 /* ==========================================================
@@ -100,7 +99,6 @@ html.season.ny[data-theme="light"] {
     --accent-hover: #92400E;
     --season-red: #C62828;
 }
-html.season.ny .lobby-title::after { content: "\00a0🎍"; }
 html.season.ny .lobby-hero {
     border-image: repeating-linear-gradient(135deg, #C62828 0 10px, #F5C542 10px 20px) 4;
 }
@@ -127,6 +125,15 @@ html.season .season-countdown {
     html.season .lobby-hero-head { flex-wrap: wrap; }
     html.season .season-countdown { width: 100%; }
 }
+
+/* ---- ロビーの「クリスマス特設ページ」へのリンク(期間中だけ。演出のON/OFFに関係なく出る) ---- */
+.season-page-link {
+    display: inline-block; margin-top: 8px; padding: 6px 14px; border-radius: 999px;
+    border: 1px solid var(--primary); background: var(--primary-soft); color: var(--primary);
+    font-weight: 700; font-size: calc(14px * var(--fs-scale, 1)); text-decoration: none;
+}
+.season-page-link:hover { background: var(--primary); color: #fff; }
+.season-page-link[hidden] { display: none; }
 
 @media (prefers-reduced-motion: reduce) { #season-garland .xb, #season-garland .xl { animation: none; } }
 @media print { #season-garland, #season-snow, #season-toggle { display: none !important; } }
