@@ -53,7 +53,7 @@
 
         /* ---- ツリー ---- */
         .tree-box { max-width: 420px; margin: 0 auto; }
-        #tree { width: 100%; height: auto; display: block; border-radius: 12px; }
+        #tree { width: 100%; height: auto; display: block; overflow: visible; }
         #tree .par { transition: transform .25s ease-out; }
         #tree .bulb { animation: bulb 2.6s ease-in-out infinite; }
         #tree .bulb.b { animation-delay: -0.9s; }
@@ -370,6 +370,7 @@
         }
         var defs = '<defs>' +
             '<linearGradient id="sk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0B1B38"/><stop offset="0.65" stop-color="#1B3A66"/><stop offset="1" stop-color="#3B6A9C"/></linearGradient>' +
+            '<radialGradient id="ry" gradientUnits="userSpaceOnUse" cx="170" cy="30" r="190"><stop offset="0" stop-color="#FFECA0" stop-opacity="0.09"/><stop offset="1" stop-color="#FFECA0" stop-opacity="0"/></radialGradient>' +
             '<radialGradient id="au" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#FFE9A8" stop-opacity="0.24"/><stop offset="1" stop-color="#FFE9A8" stop-opacity="0"/></radialGradient>' +
             '<radialGradient id="gs" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#F4F8FF"/><stop offset="0.6" stop-color="#C9D9F0" stop-opacity="0.9"/><stop offset="1" stop-color="#9DB6D9" stop-opacity="0"/></radialGradient>' +
             '<linearGradient id="tg" gradientUnits="userSpaceOnUse" x1="20" y1="0" x2="320" y2="0"><stop offset="0" stop-color="#2F9A52"/><stop offset="0.42" stop-color="#1B7239"/><stop offset="1" stop-color="#0A3319"/></linearGradient>' +
@@ -388,15 +389,16 @@
         bg.push('<ellipse cx="170" cy="215" rx="170" ry="215" fill="url(#au)"/>');
         for (i = 0; i < 8; i++) {   // 星から広がる光の筋
             var ra = Math.PI / 2 + (i - 3.5) * 0.3, rw = 0.045;
-            bg.push('<path d="M170 30L' + f(170 + Math.cos(ra - rw) * 400) + ' ' + f(30 + Math.sin(ra - rw) * 400) + 'L' + f(170 + Math.cos(ra + rw) * 400) + ' ' + f(30 + Math.sin(ra + rw) * 400) + 'Z" fill="rgba(255,236,160,0.03)"/>');
+            bg.push('<path d="M170 30L' + f(170 + Math.cos(ra - rw) * 400) + ' ' + f(30 + Math.sin(ra - rw) * 400) + 'L' + f(170 + Math.cos(ra + rw) * 400) + ' ' + f(30 + Math.sin(ra + rw) * 400) + 'Z" fill="url(#ry)"/>');
         }
         for (i = 0; i < 9; i++) {   // ぼかした光の玉(ボケ)
-            bg.push('<circle cx="' + f(R() * 340) + '" cy="' + f(60 + R() * 330) + '" r="' + f(14 + R() * 24) + '" fill="url(#bo' + (i % 5) + ')" opacity="' + f(0.12 + R() * 0.14) + '"/>');
+            var bkr = 14 + R() * 24;
+            bg.push('<circle cx="' + f(bkr + R() * (340 - 2 * bkr)) + '" cy="' + f(60 + R() * 330) + '" r="' + f(bkr) + '" fill="url(#bo' + (i % 5) + ')" opacity="' + f(0.12 + R() * 0.14) + '"/>');
         }
         for (i = 0; i < 26; i++) {
             bg.push('<circle class="' + (i % 7 ? '' : 'bulb ' + 'bc'.charAt(i % 2)) + '" cx="' + f(R() * 340) + '" cy="' + f(R() * 230) + '" r="' + f(0.5 + R() * 1.1) + '" fill="#fff" opacity="' + f(0.45 + R() * 0.5) + '"/>');
         }
-        far.push('<ellipse cx="170" cy="410" rx="185" ry="30" fill="url(#gs)"/>');
+        far.push('<ellipse cx="170" cy="410" rx="168" ry="30" fill="url(#gs)"/>');
         far.push('<ellipse cx="170" cy="418" rx="150" ry="12" fill="rgba(10,30,70,0.35)"/>');
         far.push('<rect x="156" y="378" width="28" height="16" fill="url(#tt)"/>');
 
@@ -510,8 +512,8 @@
             near.push('<path d="' + cd + '" stroke="#fff" stroke-width="3.6" stroke-linecap="round" fill="none"/><path d="' + cd + '" stroke="#E53935" stroke-width="3.6" stroke-linecap="round" stroke-dasharray="3 3.4" fill="none"/>');
         });
         // いちばん手前をふわふわ落ちる雪(クリックはじゃましない)
-        for (i = 0; i < 14; i++) {
-            snow.push('<circle class="snow" cx="' + f(R() * 330) + '" cy="0" r="' + f(1.1 + R() * 1.7) + '" fill="#fff" opacity="' + f(0.55 + R() * 0.4) + '" style="animation-duration:' + f(7 + R() * 6) + 's;animation-delay:-' + f(R() * 12) + 's"/>');
+        for (i = 0; i < 18; i++) {
+            snow.push('<circle class="snow" cx="' + f(-150 + R() * 640) + '" cy="0" r="' + f(1.1 + R() * 1.7) + '" fill="#fff" opacity="' + f(0.55 + R() * 0.4) + '" style="animation-duration:' + f(7 + R() * 6) + 's;animation-delay:-' + f(R() * 12) + 's"/>');
         }
 
         return '<g class="par" data-d="0.6">' + bg.join('') + '</g><g class="par" data-d="2">' + far.join('') + '</g><g class="par" data-d="4">' + mid.join('') + '</g><g class="par" data-d="7">' + near.join('') + '</g><g class="par" data-d="11" pointer-events="none">' + snow.join('') + '</g>';
