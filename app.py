@@ -977,6 +977,19 @@ THREAD_CATEGORIES = [
 ]
 THREAD_CATEGORY_VALUES = {c[0] for c in THREAD_CATEGORIES}
 THREAD_CATEGORY_LABELS = {c[0]: c[1] for c in THREAD_CATEGORIES}
+
+# プロフィールに表示する役職バッジ(users.role の値 → 表示名とCSSクラス)。
+# 一般ユーザー('user' / 空)は表示しない。
+ROLE_BADGES = {
+    'admin':     {'label': '管理人★',           'cls': 'role-admin'},
+    'sub_admin': {'label': '副管理人・会計',     'cls': 'role-sub-admin'},
+    'moderator': {'label': 'モデレーター',       'cls': 'role-moderator'},
+    'pr':        {'label': '公式広報',           'cls': 'role-pr'},
+    'proposal':  {'label': '提案収集長',         'cls': 'role-proposal'},
+    'log':       {'label': 'まとめ・ログ編纂係', 'cls': 'role-log'},
+    'patrol':    {'label': '巡回警備',           'cls': 'role-patrol'},
+    'dev':       {'label': '開発部',             'cls': 'role-dev'},
+}
 THREAD_CATEGORY_COLORS = {c[0]: c[2] for c in THREAD_CATEGORIES}
 DEFAULT_THREAD_CATEGORY = 'other'
 
@@ -3106,7 +3119,7 @@ async def profile_view(request: Request, public_id: str):
     #  10回前後のD1往復を全部直列にしていたため、プロフィールが特に重かった)
     res, thread_count_res, reply_count_res = await asyncio.gather(
         execute_query(
-            "SELECT id, username, public_id, bio, icon_path, created_at FROM users WHERE public_id = ?",
+            "SELECT id, username, public_id, bio, icon_path, created_at, role FROM users WHERE public_id = ?",
             [public_id]
         ),
         execute_query("SELECT COUNT(*) as cnt FROM threads WHERE user_id = ?", [public_id]),
@@ -3180,6 +3193,7 @@ async def profile_view(request: Request, public_id: str):
 
     return templates.TemplateResponse(request, 'profile.html', {
         'profile_user': profile_user,
+        'role_badge': ROLE_BADGES.get(profile_user.get('role') or ''),
         'games': games,
         'board_stats': board_stats,
         'user_threads': user_threads,
