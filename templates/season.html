@@ -50,12 +50,22 @@
 
         /* ---- ツリー ---- */
         .tree-box { max-width: 420px; margin: 0 auto; }
-        #tree { width: 100%; height: auto; display: block; }
+        #tree { width: 100%; height: auto; display: block; border-radius: 12px; }
         #tree .par { transition: transform .25s ease-out; }
         #tree .bulb { animation: bulb 2.6s ease-in-out infinite; }
         #tree .bulb.b { animation-delay: -0.9s; }
         #tree .bulb.c { animation-delay: -1.8s; }
         @keyframes bulb { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+        #tree .snow { animation: snow 9s linear infinite; }
+        @keyframes snow { from { transform: translate(0, -10px); } to { transform: translate(16px, 450px); } }
+        #tree .sw { transform-origin: 0 -8px; animation: swing 4s ease-in-out infinite alternate; }
+        @keyframes swing { from { transform: rotate(-4deg); } to { transform: rotate(4deg); } }
+        #tree .pop { transform-origin: 0 -8px; transition: transform .15s ease-out; }
+        #tree .card-g.sel .pop { transform: scale(1.5); }
+        @media (hover: hover) { #tree .card-g:hover .pop { transform: scale(1.35); } }
+        /* マウスがないスマホでは、層をゆっくり左右にずらして立体感を出す */
+        @media (hover: none) and (prefers-reduced-motion: no-preference) { #tree .par { animation: sway 7s ease-in-out infinite alternate; } }
+        @keyframes sway { from { transform: translateX(calc(var(--d, 4) * -0.5px)); } to { transform: translateX(calc(var(--d, 4) * 0.5px)); } }
         #tree .card-g { cursor: pointer; outline: none; }
         #tree .card-g:focus-visible rect.tag, #tree .card-g.sel rect.tag { stroke: #fff; stroke-width: 2.2; }
         #tree .card-g.mine rect.tag { stroke: #FFD54F; stroke-width: 2; }
@@ -105,7 +115,7 @@
         .toast.show { opacity: 1; }
 
         .closed-box { text-align: center; padding: 56px 16px; }
-        @media (prefers-reduced-motion: reduce) { .door.today { animation: none; } #tree .bulb { animation: none; } }
+        @media (prefers-reduced-motion: reduce) { .door.today { animation: none; } #tree .bulb, #tree .snow, #tree .sw, #tree .par { animation: none; } }
     </style>
 
     <link rel="stylesheet" href="/static/season.css?v=20261126a">
@@ -132,7 +142,7 @@
         <h2>願いのツリー</h2>
         <p class="lead">みんなの願い事がカードになってツリーに下がります。カードをタップすると読めます。</p>
         <div class="tree-box">
-            <svg id="tree" viewBox="0 0 340 440" role="img" aria-label="願い事のカードが下がったクリスマスツリー">
+            <svg id="tree" viewBox="0 0 340 440" role="group" aria-label="願い事のカードが下がったクリスマスツリー">
                 <g id="tree-art"></g>
                 <g id="cards" class="par" data-d="7"></g>
             </svg>
@@ -232,84 +242,134 @@
             return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
         };
     }
+    /* ---------- ツリーの形(絵とカードの置き場所で共有する) ---------- */
+    var CX = 170;
+    var TIERS = [
+        { a: 48,  b: 128, w: 54 },
+        { a: 86,  b: 192, w: 80 },
+        { a: 128, b: 262, w: 106 },
+        { a: 176, b: 328, w: 130 },
+        { a: 226, b: 374, w: 150 }
+    ];
+    // 高さyでのツリーの半幅(段が重なる所は広いほう)。カードの置き場所の判定に使う
+    function halfW(y) {
+        var m = 0;
+        TIERS.forEach(function (t) { if (y >= t.a && y <= t.b) m = Math.max(m, (y - t.a) / (t.b - t.a) * t.w); });
+        return m;
+    }
+
     /* ---------- ツリーの絵(SVGを計算で組み立てる。乱数は固定なので毎回同じ形) ---------- */
     function treeSVG() {
-        var R = rng(20261225), CX = 170, far = [], mid = [], near = [];
-        var tiers = [
-            { a: 48,  b: 128, w: 54 },
-            { a: 86,  b: 192, w: 80 },
-            { a: 128, b: 262, w: 106 },
-            { a: 176, b: 328, w: 130 },
-            { a: 226, b: 374, w: 150 }
-        ];
+        var R = rng(20261225), bg = [], far = [], mid = [], near = [], snow = [], i;
+        var PAL = ['#0A3319', '#11512A', '#1B7239', '#2E9A52', '#55C47C'];   // 針葉の明るさ(暗→明)
+        var BALL = ['#E53935', '#FFC93C', '#42A5F5', '#EC407A', '#F5F5F5'];
+        var BULB = ['#FF5252', '#FFD54F', '#4FC3F7', '#69F0AE', '#FF80AB'];
         function f(n) { return n.toFixed(1); }
-        // 枝の下端(とがった先端をつないだ、ぎざぎざの縁)
-        function edge(t, dy) {
-            var y = t.b + dy, n = Math.max(4, Math.round(t.w / 13)), tips = [], i;
-            for (i = 0; i <= n; i++) {
-                var tipY = (i === 0 || i === n) ? y : y + (i % 2 ? 8 : 1) + R() * 4;
-                tips.push({ x: CX + t.w - 2 * t.w * i / n, y: tipY });
+        // 段の下端のとがった先。中央ほど低くして、円錐の底が丸く見えるようにする
+        function tipsOf(t) {
+            var n = Math.max(4, Math.round(t.w / 13)), tips = [];
+            for (var q = 0; q <= n; q++) {
+                var x = CX + t.w - 2 * t.w * q / n, u = (x - CX) / t.w, end = (q === 0 || q === n);
+                tips.push({ x: x, y: t.b + (end ? 0 : 3 + 11 * Math.sqrt(1 - u * u) + (q % 2 ? 4 : 0) + R() * 3) });
             }
-            var d = 'M' + f(tips[0].x) + ' ' + f(tips[0].y);
-            for (i = 1; i <= n; i++) {
-                var mx = (tips[i - 1].x + tips[i].x) / 2, my = Math.min(tips[i - 1].y, tips[i].y) - 24;
-                d += 'Q' + f(mx) + ' ' + f(my) + ' ' + f(tips[i].x) + ' ' + f(tips[i].y);
-            }
-            return { d: d, right: tips[0], left: tips[n] };
+            return tips;
         }
-        far.push('<defs>' +
-            '<linearGradient id="tg" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#46B26B"/><stop offset="0.42" stop-color="#2F9A52"/><stop offset="1" stop-color="#124F28"/></linearGradient>' +
+        function pathOf(tips, dy) {
+            var d = 'M' + f(tips[0].x) + ' ' + f(tips[0].y + dy);
+            for (var q = 1; q < tips.length; q++) {
+                var p = tips[q - 1], c = tips[q];
+                d += 'Q' + f((p.x + c.x) / 2) + ' ' + f(Math.min(p.y, c.y) + dy - 22) + ' ' + f(c.x) + ' ' + f(c.y + dy);
+            }
+            return d;
+        }
+        var defs = '<defs>' +
+            '<linearGradient id="sk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0B1B38"/><stop offset="0.65" stop-color="#1B3A66"/><stop offset="1" stop-color="#3B6A9C"/></linearGradient>' +
+            '<radialGradient id="au" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#FFE9A8" stop-opacity="0.24"/><stop offset="1" stop-color="#FFE9A8" stop-opacity="0"/></radialGradient>' +
+            '<linearGradient id="gs" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F4F8FF"/><stop offset="1" stop-color="#B9CCE6"/></linearGradient>' +
+            '<linearGradient id="tg" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#2F9A52"/><stop offset="0.42" stop-color="#1B7239"/><stop offset="1" stop-color="#0A3319"/></linearGradient>' +
+            '<linearGradient id="tr" x1="0" y1="0" x2="1" y2="0"><stop offset="0.4" stop-color="#001A08" stop-opacity="0"/><stop offset="1" stop-color="#001A08" stop-opacity="0.5"/></linearGradient>' +
+            '<linearGradient id="gd" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FFE082"/><stop offset="0.5" stop-color="#FFC93C"/><stop offset="1" stop-color="#C98F0A"/></linearGradient>' +
             '<linearGradient id="tt" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#7A5535"/><stop offset="1" stop-color="#3E2A18"/></linearGradient>' +
             '<radialGradient id="tk" cx="0.5" cy="0.4" r="0.7"><stop offset="0" stop-color="#E24A4A"/><stop offset="1" stop-color="#8A1A1A"/></radialGradient>' +
             '<radialGradient id="ts" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#FFF59D" stop-opacity="0.85"/><stop offset="1" stop-color="#FFF59D" stop-opacity="0"/></radialGradient>' +
-            '</defs>');
-        far.push('<ellipse cx="170" cy="420" rx="150" ry="12" fill="rgba(0,0,0,0.2)"/>');
+            // 玉(つや)。色は下に敷いた円、これは光と影だけ
+            '<radialGradient id="bs" cx="0.35" cy="0.3" r="0.75"><stop offset="0" stop-color="#fff" stop-opacity="0.9"/><stop offset="0.2" stop-color="#fff" stop-opacity="0"/><stop offset="0.55" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.45"/></radialGradient>' +
+            '<filter id="bl" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="3"/></filter>' +
+            '</defs>';
+
+        // 背景: 夜空・ほんのり光るオーラ・星・雪の地面
+        bg.push(defs);
+        bg.push('<rect x="-12" y="-12" width="364" height="464" fill="url(#sk)"/>');
+        bg.push('<ellipse cx="170" cy="215" rx="190" ry="215" fill="url(#au)"/>');
+        for (i = 0; i < 26; i++) {
+            bg.push('<circle class="' + (i % 3 ? '' : 'bulb ' + 'bc'.charAt(i % 2)) + '" cx="' + f(R() * 340) + '" cy="' + f(R() * 230) + '" r="' + f(0.5 + R() * 1.1) + '" fill="#fff" opacity="' + f(0.45 + R() * 0.5) + '"/>');
+        }
+        far.push('<path d="M-12 418Q85 398 170 408T352 402V452H-12Z" fill="url(#gs)"/>');
+        far.push('<ellipse cx="170" cy="418" rx="150" ry="12" fill="rgba(10,30,70,0.35)"/>');
         far.push('<rect x="156" y="378" width="28" height="16" fill="url(#tt)"/>');
 
-        // 下の段から順に重ねる(上の段が下の段に影を落とす)
-        for (var k = tiers.length - 1; k >= 0; k--) {
-            var t = tiers[k], e = edge(t, 0), sh = edge(t, 11);
-            if (k < tiers.length - 1) {
-                // 上の段が下の段に落とす影(下の段の形でクリップして、はみ出さないようにする)
-                mid.push('<path clip-path="url(#c' + (k + 1) + ')" d="M' + CX + ' ' + (t.a + 11) + 'L' + f(sh.right.x) + ' ' + f(sh.right.y) + sh.d.slice(sh.d.indexOf('Q')) + 'Z" fill="rgba(0,20,8,0.42)"/>');
+        // 下の段から順に重ねる(上の段が下の段に、ぼかした影を落とす)
+        for (var k = TIERS.length - 1; k >= 0; k--) {
+            var t = TIERS[k], tips = tipsOf(t), ed = pathOf(tips, 0), td = 'M' + CX + ' ' + t.a + 'L' + ed.slice(1) + 'Z';
+            if (k < TIERS.length - 1) {
+                mid.push('<path clip-path="url(#c' + (k + 1) + ')" filter="url(#bl)" d="M' + CX + ' ' + (t.a + 11) + 'L' + pathOf(tips, 11).slice(1) + 'Z" fill="rgba(0,20,8,0.55)"/>');
             }
-            var td = 'M' + CX + ' ' + t.a + 'L' + e.d.slice(1) + 'Z';
             mid.push('<clipPath id="c' + k + '"><path d="' + td + '"/></clipPath>');
             mid.push('<path d="' + td + '" fill="url(#tg)"/>');
+
+            // 手前を向いた枝を、円錐の面に沿って並べる。左(光の側)ほど明るく、右ほど暗い
+            var B = [[], [], [], [], []], rows = Math.round((t.b - t.a) / 8);
+            for (var j = 1; j <= rows; j++) {
+                var yy = t.a + (t.b - t.a) * j / rows, rr = (yy - t.a) / (t.b - t.a) * t.w, cnt = Math.max(2, Math.round(rr / 7));
+                for (var c = 0; c < cnt; c++) {
+                    var th = -Math.PI / 2 + Math.PI * (c + 0.15 + R() * 0.7) / cnt, sn = Math.sin(th), cs = Math.cos(th);
+                    var x = CX + rr * sn, y = yy + rr * 0.1 * cs - 3, len = 9 + R() * 5 + rr * 0.04;
+                    var lit = 0.55 - 0.42 * sn + 0.12 * cs + (R() - 0.5) * 0.2;
+                    B[Math.max(0, Math.min(4, Math.round(lit * 4)))].push('M' + f(x) + ' ' + f(y) + 'l' + f(sn * len * 0.8) + ' ' + f(len * 0.6));
+                }
+            }
+            for (i = 0; i < 5; i++) mid.push('<path d="' + B[i].join('') + '" stroke="' + PAL[i] + '" stroke-width="5.4" stroke-linecap="round" fill="none"/>');
+            mid.push('<path d="' + td + '" fill="url(#tr)"/>');
+
             // 針葉のきめ(明るい線と暗い線)
             var pl = '', pd = '';
-            for (var i = 0; i < 34 + k * 8; i++) {
-                var y = t.a + 10 + R() * (t.b - t.a - 14), p = (y - t.a) / (t.b - t.a);
-                var hw = p * t.w - 8, x = CX + (R() * 2 - 1) * hw, dir = x < CX ? -1 : 1, len = 7 + R() * 7;
-                var seg = 'M' + f(x) + ' ' + f(y) + 'l' + f(dir * len) + ' ' + f(len * 0.5);
+            for (i = 0; i < 34 + k * 8; i++) {
+                var py = t.a + 10 + R() * (t.b - t.a - 14), pp = (py - t.a) / (t.b - t.a);
+                var hw = pp * t.w - 8, px = CX + (R() * 2 - 1) * hw, dir = px < CX ? -1 : 1, pn = 6 + R() * 6;
+                var seg = 'M' + f(px) + ' ' + f(py) + 'l' + f(dir * pn) + ' ' + f(pn * 0.5);
                 if (R() < 0.5) pl += seg; else pd += seg;
             }
-            mid.push('<path d="' + pl + '" stroke="rgba(200,255,210,0.28)" stroke-width="1.4" stroke-linecap="round" fill="none"/>');
-            mid.push('<path d="' + pd + '" stroke="rgba(0,35,15,0.32)" stroke-width="1.4" stroke-linecap="round" fill="none"/>');
+            mid.push('<path d="' + pl + '" stroke="rgba(200,255,210,0.3)" stroke-width="1.2" stroke-linecap="round" fill="none"/>');
+            mid.push('<path d="' + pd + '" stroke="rgba(0,35,15,0.35)" stroke-width="1.2" stroke-linecap="round" fill="none"/>');
             // 左側のハイライトと、枝先の雪
             mid.push('<path d="M' + CX + ' ' + t.a + 'L' + f(CX - t.w) + ' ' + t.b + '" stroke="rgba(255,255,255,0.22)" stroke-width="2" fill="none"/>');
-            mid.push('<path d="' + e.d + '" stroke="rgba(255,255,255,0.6)" stroke-width="2.2" stroke-dasharray="8 12" stroke-linecap="round" fill="none"/>');
+            mid.push('<path d="' + ed + '" stroke="rgba(255,255,255,0.65)" stroke-width="2.2" stroke-dasharray="8 12" stroke-linecap="round" fill="none"/>');
+            // 枝先から下がる玉(つやつや)
+            for (i = 1; i < tips.length - 1; i += 2) {
+                var bt = tips[i];
+                if (bt.y + 8 > 386) continue;
+                var bc = BALL[(i + k) % BALL.length], br = 3.4 + R() * 1.2, by0 = bt.y + 2 + br;
+                mid.push('<rect x="' + f(bt.x - 1) + '" y="' + f(bt.y - 1) + '" width="2" height="3.5" fill="#D4A017"/>' +
+                    '<circle cx="' + f(bt.x) + '" cy="' + f(by0) + '" r="' + f(br) + '" fill="' + bc + '"/>' +
+                    '<circle cx="' + f(bt.x) + '" cy="' + f(by0) + '" r="' + f(br) + '" fill="url(#bs)"/>');
+            }
         }
 
-        // 金のモール(ゆるくたれる)と電飾
-        var BULB = ['#FF5252', '#FFD54F', '#4FC3F7', '#69F0AE', '#FF80AB'];
-        var bi = 0;
-        tiers.forEach(function (t) {
+        // 金のモール(ゆるくたれる)。電球はモールにぶら下げる
+        TIERS.forEach(function (t) {
             var y1 = t.b - 30, hw1 = (y1 - t.a) / (t.b - t.a) * t.w - 6;
             var d1 = 'M' + f(CX - hw1) + ' ' + f(y1) + 'Q' + CX + ' ' + f(y1 + 26) + ' ' + f(CX + hw1) + ' ' + f(y1);
-            near.push('<path d="' + d1 + '" transform="translate(0 2)" stroke="rgba(0,0,0,0.28)" stroke-width="3.4" fill="none" stroke-linecap="round"/>');
-            near.push('<path d="' + d1 + '" stroke="#FFC93C" stroke-width="3.2" fill="none" stroke-linecap="round"/>');
+            near.push('<path d="' + d1 + '" transform="translate(0 2.5)" stroke="rgba(0,0,0,0.3)" stroke-width="3.6" fill="none" stroke-linecap="round"/>');
+            near.push('<path d="' + d1 + '" stroke="url(#gd)" stroke-width="3.2" fill="none" stroke-linecap="round"/>');
             near.push('<path d="' + d1 + '" stroke="#FFF8E1" stroke-width="1" stroke-dasharray="2 6" fill="none" stroke-linecap="round"/>');
-            var y2 = y1 - 18, hw2 = (y2 - t.a) / (t.b - t.a) * t.w - 6;
-            var n = Math.max(3, Math.round(hw2 * 2 / 24));
+            var n = Math.max(3, Math.round(hw1 * 2 / 24));
             for (var j = 0; j < n; j++) {
-                var u = (j + 0.5) / n;
-                var bx = (1 - u) * (1 - u) * (CX - hw2) + 2 * (1 - u) * u * CX + u * u * (CX + hw2);
-                var by = (1 - u) * (1 - u) * y2 + 2 * (1 - u) * u * (y2 + 22) + u * u * y2;
-                var c = BULB[bi++ % BULB.length];
-                near.push('<g class="bulb ' + 'abc'.charAt(bi % 3) + '"><circle cx="' + f(bx) + '" cy="' + f(by) + '" r="7" fill="' + c + '" opacity="0.28"/>' +
-                    '<circle cx="' + f(bx) + '" cy="' + f(by) + '" r="2.8" fill="' + c + '"/>' +
-                    '<circle cx="' + f(bx - 0.8) + '" cy="' + f(by - 0.8) + '" r="0.9" fill="#fff" opacity="0.85"/></g>');
+                var u = (j + 0.5) / n, bx = CX + hw1 * (2 * u - 1), by = y1 + 52 * u * (1 - u) + 5;
+                var c = BULB[(near.length + j) % BULB.length];
+                near.push('<g class="bulb ' + 'abc'.charAt(j % 3) + '"><circle cx="' + f(bx) + '" cy="' + f(by + 2) + '" r="8" fill="' + c + '" opacity="0.28"/>' +
+                    '<rect x="' + f(bx - 1.3) + '" y="' + f(by - 3) + '" width="2.6" height="3.4" fill="#3A3A3A"/>' +
+                    '<circle cx="' + f(bx) + '" cy="' + f(by + 2) + '" r="3" fill="' + c + '"/>' +
+                    '<circle cx="' + f(bx - 0.9) + '" cy="' + f(by + 1) + '" r="0.9" fill="#fff" opacity="0.9"/></g>');
             }
         });
 
@@ -331,44 +391,51 @@
         // 立体的な星(面ごとに明るさを変える)
         var sx = 170, sy = 30, ro = 19, ri = 8.5, pts = [], m;
         for (m = 0; m < 10; m++) {
-            var ang = -Math.PI / 2 + m * Math.PI / 5, rr = m % 2 ? ri : ro;
-            pts.push({ x: sx + Math.cos(ang) * rr, y: sy + Math.sin(ang) * rr });
+            var ang = -Math.PI / 2 + m * Math.PI / 5, rd = m % 2 ? ri : ro;
+            pts.push({ x: sx + Math.cos(ang) * rd, y: sy + Math.sin(ang) * rd });
         }
-        near.push('<circle cx="170" cy="30" r="36" fill="url(#ts)"/>');
+        near.push('<circle class="bulb" cx="170" cy="30" r="36" fill="url(#ts)"/>');
         for (m = 0; m < 10; m += 2) {
             var o = pts[m], pv = pts[(m + 9) % 10], nx = pts[(m + 1) % 10];
             near.push('<polygon points="' + f(sx) + ',' + f(sy) + ' ' + f(o.x) + ',' + f(o.y) + ' ' + f(pv.x) + ',' + f(pv.y) + '" fill="#FFE57F"/>');
             near.push('<polygon points="' + f(sx) + ',' + f(sy) + ' ' + f(o.x) + ',' + f(o.y) + ' ' + f(nx.x) + ',' + f(nx.y) + '" fill="#E0A800"/>');
         }
 
-        return '<g class="par" data-d="2">' + far.join('') + '</g><g class="par" data-d="4">' + mid.join('') + '</g><g class="par" data-d="7">' + near.join('') + '</g>';
+        // いちばん手前をふわふわ落ちる雪(クリックはじゃましない)
+        for (i = 0; i < 22; i++) {
+            snow.push('<circle class="snow" cx="' + f(R() * 330) + '" cy="0" r="' + f(1.1 + R() * 1.7) + '" fill="#fff" opacity="' + f(0.55 + R() * 0.4) + '" style="animation-duration:' + f(7 + R() * 6) + 's;animation-delay:-' + f(R() * 12) + 's"/>');
+        }
+
+        return '<g class="par" data-d="0.6">' + bg.join('') + '</g><g class="par" data-d="2">' + far.join('') + '</g><g class="par" data-d="4">' + mid.join('') + '</g><g class="par" data-d="7">' + near.join('') + '</g><g class="par" data-d="11" pointer-events="none">' + snow.join('') + '</g>';
     }
 
-    // カードのidからの擬似乱数で置き場所を決める(同じカードは毎回同じ場所。重なりにくい位置を選ぶ)
+    // カードのidからの擬似乱数で置き場所を決める(同じカードは毎回同じ場所)。ツリーの実際の輪郭の内側で、重なりにくい位置を選ぶ
     function layout(list) {
         var placed = [];
         return list.map(function (w) {
-            var r = rng(w.id * 2654435761);
-            var best = null, bd = -1;
-            for (var k = 0; k < 24; k++) {
-                var y = 100 + r() * 240;
-                var hw = (y - 48) * 0.43 - 16;
-                var x = 170 + (r() * 2 - 1) * hw;
-                var md = 1e9;
+            var r = rng(w.id * 2654435761), best = null, bd = -1;
+            for (var k = 0; k < 36; k++) {
+                var y = 84 + r() * 270, hw = Math.min(halfW(y), halfW(y + 16)) - 12, rx = r();
+                if (hw < 4) continue;
+                var x = CX + (rx * 2 - 1) * hw, md = 1e9;
                 for (var i = 0; i < placed.length; i++) {
                     var dx = placed[i].x - x, dy = placed[i].y - y, d = dx * dx + dy * dy;
                     if (d < md) md = d;
                 }
                 if (md > bd) { bd = md; best = { x: x, y: y }; }
             }
+            if (!best) best = { x: CX, y: 200 };
             placed.push(best);
             return { w: w, x: best.x, y: best.y };
         });
     }
+    var selId = null;
+    var WISH_HINT = 'カードをタップすると、願い事が読めます';
     function selectWish(w, g) {
         var prev = document.querySelector('#cards .card-g.sel');
         if (prev) prev.classList.remove('sel');
         if (g) g.classList.add('sel');
+        selId = w.id;
         var v = $('wish-view');
         v.classList.remove('empty');
         v.textContent = '「' + w.text + '」';
@@ -378,17 +445,29 @@
         while (box.firstChild) box.removeChild(box.firstChild);
         var list = state.wishes.slice().sort(function (a, b) { return a.id - b.id; });
         layout(list).forEach(function (p) {
-            var g = svgEl('g', { 'class': 'card-g' + (p.w.mine ? ' mine' : ''), transform: 'translate(' + p.x.toFixed(1) + ' ' + p.y.toFixed(1) + ')', tabindex: '0', role: 'button' });
+            var g = svgEl('g', { 'class': 'card-g' + (p.w.mine ? ' mine' : '') + (p.w.id === selId ? ' sel' : ''), transform: 'translate(' + p.x.toFixed(1) + ' ' + p.y.toFixed(1) + ')', tabindex: '0', role: 'button' });
             g.setAttribute('aria-label', '願い事のカード: ' + p.w.text);
             g.appendChild(svgEl('rect', { x: -12, y: -12, width: 24, height: 32, fill: 'transparent' }));
-            g.appendChild(svgEl('line', { x1: 0, y1: -8, x2: 0, y2: 0, stroke: '#D4A017', 'stroke-width': 1 }));
-            g.appendChild(svgEl('rect', { x: -4.5, y: 2.5, width: 12, height: 16, rx: 2, fill: 'rgba(0,0,0,.3)' }));
-            g.appendChild(svgEl('rect', { 'class': 'tag', x: -6, y: 0, width: 12, height: 16, rx: 2, fill: COLORS[p.w.id % COLORS.length], stroke: 'rgba(0,0,0,.35)', 'stroke-width': 0.8 }));
-            g.appendChild(svgEl('circle', { cx: 0, cy: 3.5, r: 1.3, fill: 'rgba(0,0,0,.45)' }));
+            // ゆらゆら揺れる(sw)・タップで大きくなる(pop)。つるす点を中心に動く
+            var sw = svgEl('g', { 'class': 'sw' }), pop = svgEl('g', { 'class': 'pop' });
+            sw.style.animationDuration = (3 + (p.w.id % 5) * 0.6).toFixed(1) + 's';
+            sw.style.animationDelay = '-' + ((p.w.id % 7) * 0.7).toFixed(1) + 's';
+            pop.appendChild(svgEl('line', { x1: 0, y1: -8, x2: 0, y2: 0, stroke: '#D4A017', 'stroke-width': 1 }));
+            pop.appendChild(svgEl('rect', { x: -3.8, y: 3, width: 12, height: 16, rx: 2, fill: 'rgba(0,0,0,.32)' }));
+            pop.appendChild(svgEl('rect', { 'class': 'tag', x: -6, y: 0, width: 12, height: 16, rx: 2, fill: COLORS[p.w.id % COLORS.length], stroke: 'rgba(0,0,0,.35)', 'stroke-width': 0.8 }));
+            pop.appendChild(svgEl('rect', { x: -6, y: 0, width: 12, height: 6, rx: 2, fill: 'rgba(255,255,255,.3)' }));
+            pop.appendChild(svgEl('rect', { x: 2.5, y: 0, width: 3.5, height: 16, rx: 1.5, fill: 'rgba(0,0,0,.14)' }));
+            pop.appendChild(svgEl('circle', { cx: 0, cy: 3.5, r: 1.3, fill: 'rgba(0,0,0,.45)' }));
+            sw.appendChild(pop); g.appendChild(sw);
             g.addEventListener('click', function () { selectWish(p.w, g); });
             g.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectWish(p.w, g); } });
             box.appendChild(g);
         });
+        // 再描画(願い事を書いた後など)でも、選んでいたカードの選択と文面を保つ
+        var cur = selId == null ? null : list.filter(function (w) { return w.id === selId; })[0];
+        var v = $('wish-view');
+        if (cur) v.textContent = '「' + cur.text + '」';
+        else if (selId != null) { selId = null; v.className = 'wish-view empty'; v.textContent = WISH_HINT; }
         var total = state.wish_total || 0;
         $('wish-count').textContent = total ? ('これまでに ' + total + ' 枚の願い事がかかりました' + (total > state.wishes.length ? '(ツリーには新しい' + state.wishes.length + '枚を表示)' : '')) : 'まだ願い事はありません。最初の1枚をかけてみませんか？';
     }
@@ -511,8 +590,9 @@
     (function () {
         var box = document.querySelector('.tree-box');
         var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        if (!box || reduce) return;
         var pars = document.querySelectorAll('#tree .par'), raf = 0;
+        for (var q = 0; q < pars.length; q++) pars[q].style.setProperty('--d', pars[q].getAttribute('data-d') || 0);
+        if (!box || reduce) return;
         function setShift(nx, ny) {
             for (var i = 0; i < pars.length; i++) {
                 var d = parseFloat(pars[i].getAttribute('data-d')) || 0;
