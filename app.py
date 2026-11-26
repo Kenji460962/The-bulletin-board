@@ -313,6 +313,7 @@ async def _startup_redis():
     await _ensure_favorites_schema()
     await points_service.ensure_schema()
     await _ensure_login_bonus_schema()
+    await _ensure_season_schema()
     await _ensure_perf_indexes()
 
     if REDIS_URL:
@@ -6206,6 +6207,295 @@ async def api_login_bonus_claim(request: Request):
     if not info:
         return json_resp({"success": True, "granted": False})
     return json_resp({"success": True, "granted": True, **info})
+
+
+# ---------------------------------------------------------------------
+# 季節ページ /season : アドベントカレンダー + 願いのツリー
+#   - 期間(日本時間)だけ開く。期間を過ぎると自動で封鎖され、翌年また期間が来れば自動で復活する。
+#   - アドベントカレンダーは、ログインボーナス(claim_daily_login_bonus)とは完全に別の仕組み。
+# ---------------------------------------------------------------------
+SEASON_OPEN_MD = (12, 1)        # ページを開く日 (月, 日)
+SEASON_CLOSE_MD = (12, 26)      # ページを閉じる日(この日いっぱいは開いている)
+SEASON_FORCE_DATE = None        # テスト用。'2026-12-05' のように入れるとその日として動く。本番では必ず None
+ADVENT_LAST_DAY = 25            # 窓は 1〜25
+ADVENT_ALLOW_PAST = True        # True: 今日までの窓を開けられる(未来の窓は不可) / False: 当日の窓だけ
+ADVENT_DEFAULT_POINTS = 5       # 窓1つあたりの基本ポイント
+ADVENT_POINTS = {7: 10, 14: 10, 21: 10, 24: 30, 25: 50}   # {日: ポイント} ← 特別な日だけ上書き
+ADVENT_MESSAGES = {
+    1: "12月のはじまり。今日から毎日、小さなプレゼントをどうぞ。",
+    2: "あったかい飲み物がおいしい季節ですね。",
+    3: "ツリーに願い事のカードをかけてみませんか？",
+    4: "イルミネーションを見に行きたくなる頃です。",
+    5: "雪の予報、チェックしましたか？",
+    6: "サンタさんはもうプレゼントを準備中かも。",
+    7: "1週間達成！ちょっとだけ豪華なプレゼントです。",
+    8: "手袋とマフラーの出番ですね。",
+    9: "クリスマスソング、そろそろ解禁でしょうか。",
+    10: "折り返しまであと少し。",
+    11: "ケーキはどれにするか決めましたか？",
+    12: "今日の窓は、ほかほかのみかんです。",
+    13: "13日の金曜日じゃなくても、いいことありますように。",
+    14: "2週間達成！ちょっとだけ豪華なプレゼントです。",
+    15: "年末までもうひと踏ん張り。",
+    16: "部屋の飾りつけ、できましたか？",
+    17: "トナカイたちはウォーミングアップ中。",
+    18: "「今年いちばんうれしかったこと」は何でしたか？",
+    19: "クリスマスまで、あと一週間もありません。",
+    20: "プレゼントは何にしよう…と考える時間も楽しいですよね。",
+    21: "3週間達成！ちょっとだけ豪華なプレゼントです。",
+    22: "冬至。ゆず湯であったまりましょう。",
+    23: "明日はクリスマス・イブ。もうすぐです！",
+    24: "メリークリスマス・イブ。特別なプレゼントをどうぞ。",
+    25: "メリークリスマス。最後の窓です。いつもありがとう！",
+}
+WISH_MAX_LENGTH = 40            # 願い事の最大文字数
+WISH_POINTS = 3                 # 願い事を初めてかけたときのポイント(その年1回だけ。0で無効)
+WISH_TREE_LIMIT = 60            # ツリーに下げるカードの最大枚数(新しい順)
+WISH_COOLDOWN_SECONDS = 5
+_LAST_WISH_TIMES: dict[int, float] = {}
+
+
+def _season_today():
+    """日本時間の「今日」。SEASON_FORCE_DATE が入っていればその日として扱う(テスト用)。"""
+    if SEASON_FORCE_DATE:
+        try:
+            return datetime.fromisoformat(SEASON_FORCE_DATE).date()
+        except ValueError:
+            pass
+    return datetime.now(_JST).date()
+
+
+def _season_is_open(today=None) -> bool:
+    today = today or _season_today()
+    return SEASON_OPEN_MD <= (today.month, today.day) <= SEASON_CLOSE_MD
+
+
+def _advent_can_open(day: int, today) -> bool:
+    if today.month != 12 or not (1 <= day <= ADVENT_LAST_DAY):
+        return False
+    return day <= today.day if ADVENT_ALLOW_PAST else day == today.day
+
+
+async def _ensure_season_schema():
+    conn = await _get_db_conn()
+    await conn.execute("""
+        CREATE TABLE IF NOT EXISTS advent_opens (
+            user_id INTEGER NOT NULL,
+            year INTEGER NOT NULL,
+            day INTEGER NOT NULL,
+            points INTEGER NOT NULL DEFAULT 0,
+            opened_at TEXT NOT NULL,
+            PRIMARY KEY (user_id, year, day)
+        )
+    """)
+    await conn.execute("""
+        CREATE TABLE IF NOT EXISTS wish_cards (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            year INTEGER NOT NULL,
+            text TEXT NOT NULL,
+            hidden INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE (user_id, year)
+        )
+    """)
+    await conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_wish_cards_year ON wish_cards (year, hidden, id)"
+    )
+    await conn.commit()
+
+
+def _season_now_str() -> str:
+    return datetime.now(_JST).strftime('%Y-%m-%d %H:%M:%S')
+
+
+@app.get('/season')
+async def season_page(request: Request):
+    """クリスマス特設ページ。期間外は封鎖(運営スタッフだけプレビュー可)。"""
+    today = _season_today()
+    in_season = _season_is_open(today)
+    staff = can_manage_board(request)
+    closed = (not in_season) and (not staff)
+    return templates.TemplateResponse(request, 'season.html', {
+        'closed': closed,
+        'preview': (not in_season) and staff,
+        'year': today.year,
+        'logged_in': is_member_logged_in(request),
+        'wish_max': WISH_MAX_LENGTH,
+        'wish_points': WISH_POINTS,
+    }, status_code=404 if closed else 200)
+
+
+@app.get('/api/season/state')
+async def api_season_state(request: Request):
+    today = _season_today()
+    in_season = _season_is_open(today)
+    staff = can_manage_board(request)
+    if not in_season and not staff:
+        return json_resp({"success": False, "closed": True, "error": "このページは期間限定です。"}, 403)
+    year = today.year
+    member_id = request.session.get('member_id')
+    try:
+        opened = {}
+        my_wish = None
+        if member_id:
+            rows = await execute_query(
+                "SELECT day, points FROM advent_opens WHERE user_id = ? AND year = ?", [member_id, year]
+            ) or []
+            opened = {int(r['day']): int(r['points']) for r in rows}
+            mine = await execute_query(
+                "SELECT text FROM wish_cards WHERE user_id = ? AND year = ?", [member_id, year]
+            ) or []
+            my_wish = mine[0]['text'] if mine else None
+
+        days = []
+        for d in range(1, ADVENT_LAST_DAY + 1):
+            if d in opened:
+                item = {"day": d, "status": "opened", "points": opened[d], "message": ADVENT_MESSAGES.get(d, "")}
+            elif in_season and _advent_can_open(d, today):
+                item = {"day": d, "status": "available"}
+            else:
+                item = {"day": d, "status": "locked"}
+            days.append(item)
+
+        rows = await execute_query(
+            "SELECT id, user_id, text FROM wish_cards WHERE year = ? AND hidden = 0 ORDER BY id DESC LIMIT ?",
+            [year, WISH_TREE_LIMIT],
+        ) or []
+        total_rows = await execute_query(
+            "SELECT COUNT(*) AS c FROM wish_cards WHERE year = ? AND hidden = 0", [year]
+        ) or []
+        wishes = [{"id": r['id'], "text": r['text'], "mine": bool(member_id) and r['user_id'] == member_id}
+                  for r in rows]
+        return json_resp({
+            "success": True, "year": year, "open": in_season,
+            "logged_in": bool(member_id), "can_moderate": bool(staff),
+            "advent": {"days": days, "today_day": today.day if today.month == 12 else 0,
+                       "allow_past": ADVENT_ALLOW_PAST},
+            "wishes": wishes, "wish_total": int(total_rows[0]['c']) if total_rows else len(wishes),
+            "my_wish": my_wish, "wish_max": WISH_MAX_LENGTH, "wish_points": WISH_POINTS,
+        })
+    except Exception as e:
+        print(f"季節ページ状態取得エラー: {e}")
+        return json_resp({"success": False, "error": "読み込みに失敗しました。"}, 500)
+
+
+@app.post('/api/season/advent/open')
+async def api_season_advent_open(request: Request):
+    member_id, err = await _require_member(request)
+    if err:
+        return err
+    today = _season_today()
+    if not _season_is_open(today):
+        return json_resp({"success": False, "error": "このページは期間限定です。"}, 403)
+    body = await get_json_silent(request) or {}
+    try:
+        day = int(body.get('day'))
+    except (TypeError, ValueError):
+        return json_resp({"success": False, "error": "窓の指定が正しくありません。"}, 400)
+    if not _advent_can_open(day, today):
+        return json_resp({"success": False, "error": "この窓はまだ開けられません。"}, 400)
+    year = today.year
+    try:
+        done = await execute_query(
+            "SELECT points FROM advent_opens WHERE user_id = ? AND year = ? AND day = ?",
+            [member_id, year, day],
+        ) or []
+        if done:
+            return json_resp({"success": True, "already": True, "day": day,
+                              "points": int(done[0]['points']), "message": ADVENT_MESSAGES.get(day, "")})
+        pts = ADVENT_POINTS.get(day, ADVENT_DEFAULT_POINTS)
+        # 冪等キーがあるので、連打・再送でもポイントは1回しか付かない
+        result = await points_service.add_points(
+            member_id, pts, reason='advent_calendar', description=f"アドベントカレンダー（12/{day}）",
+            source='system', idempotency_key=f"advent:{member_id}:{year}:{day}",
+        )
+        if not result.get('success') and not result.get('duplicate'):
+            return json_resp({"success": False, "error": "ポイントの付与に失敗しました。"}, 500)
+        await execute_query(
+            "INSERT OR IGNORE INTO advent_opens (user_id, year, day, points, opened_at) VALUES (?, ?, ?, ?, ?)",
+            [member_id, year, day, pts, _season_now_str()],
+        )
+        return json_resp({"success": True, "already": bool(result.get('duplicate')), "day": day,
+                          "points": pts, "message": ADVENT_MESSAGES.get(day, ""),
+                          "balance": result.get('balance')})
+    except Exception as e:
+        print(f"アドベントカレンダーエラー: {e}")
+        return json_resp({"success": False, "error": "開けられませんでした。もう一度お試しください。"}, 500)
+
+
+_WISH_URL_RE = re.compile(r'https?:|www\.|[a-z0-9-]+\.(com|net|jp|org|info|xyz|io|me)\b', re.IGNORECASE)
+
+
+@app.post('/api/season/wish')
+async def api_season_wish_post(request: Request):
+    """願い事をツリーにかける(1人1枚。期間中は書き直せる)。"""
+    member_id, err = await _require_member(request)
+    if err:
+        return err
+    today = _season_today()
+    if not _season_is_open(today):
+        return json_resp({"success": False, "error": "このページは期間限定です。"}, 403)
+    body = await get_json_silent(request) or {}
+    text = re.sub(r'\s+', ' ', str(body.get('text') or '')).strip()
+    if not text:
+        return json_resp({"success": False, "error": "願い事を書いてください。"}, 400)
+    if len(text) > WISH_MAX_LENGTH:
+        return json_resp({"success": False, "error": f"願い事は{WISH_MAX_LENGTH}文字までです。"}, 400)
+    if _WISH_URL_RE.search(text):
+        return json_resp({"success": False, "error": "URLは入れられません。"}, 400)
+    now = time.time()
+    last = _LAST_WISH_TIMES.get(member_id)
+    if last is not None and now - last < WISH_COOLDOWN_SECONDS:
+        return json_resp({"success": False, "error": "操作が速すぎます。少し待ってください。"}, 429)
+    _LAST_WISH_TIMES[member_id] = now
+    text = filter_ng_words(text)
+    year = today.year
+    try:
+        had = await execute_query(
+            "SELECT id FROM wish_cards WHERE user_id = ? AND year = ?", [member_id, year]
+        ) or []
+        ts = _season_now_str()
+        await execute_query(
+            "INSERT INTO wish_cards (user_id, year, text, hidden, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?) "
+            "ON CONFLICT(user_id, year) DO UPDATE SET text = excluded.text, updated_at = excluded.updated_at",
+            [member_id, year, text, ts, ts],
+        )
+        points = 0
+        if WISH_POINTS > 0 and not had:
+            res = await points_service.add_points(
+                member_id, WISH_POINTS, reason='wish_card', description="願いのツリーに願い事をかけた",
+                source='system', idempotency_key=f"wish_card:{member_id}:{year}",
+            )
+            if res.get('success') and not res.get('duplicate'):
+                points = WISH_POINTS
+        return json_resp({"success": True, "text": text, "updated": bool(had), "points": points})
+    except Exception as e:
+        print(f"願い事の保存エラー: {e}")
+        return json_resp({"success": False, "error": "保存できませんでした。もう一度お試しください。"}, 500)
+
+
+@app.delete('/api/season/wish')
+async def api_season_wish_delete(request: Request):
+    """自分の願い事を取り下げる。"""
+    member_id, err = await _require_member(request)
+    if err:
+        return err
+    today = _season_today()
+    if not _season_is_open(today):
+        return json_resp({"success": False, "error": "このページは期間限定です。"}, 403)
+    await execute_query("DELETE FROM wish_cards WHERE user_id = ? AND year = ?", [member_id, today.year])
+    return json_resp({"success": True})
+
+
+@app.post('/api/season/wish/{wish_id}/hide')
+async def api_season_wish_hide(request: Request, wish_id: int):
+    """運営スタッフ用: 不適切な願い事をツリーから外す(DBには残る)。"""
+    if not can_manage_board(request):
+        return json_resp({"success": False, "error": "権限がありません。"}, 403)
+    await execute_query("UPDATE wish_cards SET hidden = 1 WHERE id = ?", [wish_id])
+    return json_resp({"success": True})
 
 
 # ---------------------------------------------------------------------
