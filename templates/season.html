@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="ja">
 <head>
@@ -169,7 +168,7 @@
         .countdown:empty { display: none; }
         .card h2 { font-size: 1.35em; font-weight: 700; letter-spacing: 0.12em; margin-bottom: 8px; }
         .card h2 .en { display: block; font-size: 0.72em; margin-bottom: 2px; }
-        #tree { filter: drop-shadow(0 0 28px rgba(255, 214, 120, 0.16)); }
+        #tree { filter: drop-shadow(0 0 28px rgba(255, 214, 120, 0.08)); }
         body::after { content: ''; position: fixed; inset: -10%; z-index: 0; pointer-events: none; opacity: 0.5; filter: blur(30px);
             background: radial-gradient(40% 30% at 15% 20%, rgba(46, 155, 82, 0.35), transparent 70%), radial-gradient(35% 28% at 85% 30%, rgba(217, 54, 62, 0.28), transparent 70%), radial-gradient(45% 30% at 50% 85%, rgba(255, 201, 60, 0.18), transparent 70%);
             animation: aurora 30s ease-in-out infinite alternate; }
@@ -190,6 +189,19 @@
         .door small { position: relative; z-index: 1; background: rgba(0, 0, 0, 0.32); border-radius: 999px; padding: 0 6px; margin-top: 4px; }
         .door.opened small { background: none; }
         @media (prefers-reduced-motion: reduce) { body::after { animation: none; } }
+
+        /* ---- カウントダウン ---- */
+        .cd-cap { text-align: center; margin: -14px 0 12px; letter-spacing: 0.22em; font-size: 0.85em; color: var(--text-muted); }
+        .countdown { display: flex; align-items: flex-start; justify-content: center; gap: 6px; margin: 0 0 44px; font-family: 'Shippori Mincho', serif; letter-spacing: 0.04em; color: inherit; font-size: inherit; }
+        .cd-u { min-width: 64px; padding: 10px 6px 8px; text-align: center; border-radius: 14px; border: 1px solid rgba(255, 255, 255, 0.14); background: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.04)); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.2); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+        .cd-n { display: block; font-size: 2em; font-weight: 700; line-height: 1.1; color: #FFF3C4; text-shadow: 0 0 14px rgba(255, 201, 60, 0.45); }
+        .cd-n.tick { animation: tick 0.35s ease-out; }
+        @keyframes tick { from { opacity: 0.2; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+        .cd-l { display: block; margin-top: 2px; font-family: 'Cormorant Garamond', Georgia, serif; font-style: italic; font-weight: 600; font-size: 0.8em; letter-spacing: 0.2em; text-transform: uppercase; color: #FFC93C; }
+        .cd-sep { align-self: center; margin-top: -14px; color: #FFC93C; font-size: 1.4em; opacity: 0.7; }
+        .cd-done { font-size: 1.6em; letter-spacing: 0.1em; color: #FFE082; }
+        @media (max-width: 380px) { .cd-u { min-width: 54px; } .cd-n { font-size: 1.7em; } }
+        @media (prefers-reduced-motion: reduce) { .cd-n.tick { animation: none; } }
     </style>
 
     <link rel="stylesheet" href="/static/season.css?v=20261126a">
@@ -202,7 +214,7 @@
 {% if closed %}
     <div class="card closed-box">
         <div class="big icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5Q15.5 7 16.5 9.5H15Q19 13 20 15.5H18.5Q22 18.5 22.5 21H1.5Q2 18.5 5.5 15.5H4Q5 13 9 9.5H7.5Q8.5 7 12 2.5Z"/><rect x="10.7" y="21" width="2.6" height="2.5" rx="0.6"/></svg></div>
-        <h1>クリスマス特設ページは、いまはお休み中です</h1>
+        <h1>クリスマス特設ページは、お休み中です</h1>
         <p class="sub">毎年12月1日〜12月26日だけの期間限定ページです。<br>また12月に会いましょう！</p>
         <p><a href="/">ロビーへもどる</a></p>
     </div>
@@ -211,7 +223,8 @@
     <p class="eyebrow">Merry Christmas</p>
     <h1>クリスマス特設ページ</h1>
     <p class="sub">12/1〜12/26 の期間限定。窓を開けてポイントをもらったり、願い事をツリーにかけたりできます。</p>
-    <p class="countdown" id="countdown"></p>
+    <p class="cd-cap">クリスマスまで あと</p>
+    <div class="countdown" id="countdown"></div>
 
     <!-- ===== 願いのツリー ===== -->
     <section class="card" id="tree-card">
@@ -367,7 +380,7 @@
             '<linearGradient id="gd" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FFE082"/><stop offset="0.5" stop-color="#FFC93C"/><stop offset="1" stop-color="#C98F0A"/></linearGradient>' +
             '<linearGradient id="tt" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#7A5535"/><stop offset="1" stop-color="#3E2A18"/></linearGradient>' +
             '<radialGradient id="tk" cx="0.5" cy="0.4" r="0.7"><stop offset="0" stop-color="#E24A4A"/><stop offset="1" stop-color="#8A1A1A"/></radialGradient>' +
-            '<radialGradient id="ts" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#FFF59D" stop-opacity="0.85"/><stop offset="1" stop-color="#FFF59D" stop-opacity="0"/></radialGradient>' +
+            '<radialGradient id="ts" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#FFF59D" stop-opacity="0.32"/><stop offset="1" stop-color="#FFF59D" stop-opacity="0"/></radialGradient>' +
             // 玉(つや)。色は下に敷いた円、これは光と影だけ
             '<radialGradient id="bs" cx="0.35" cy="0.3" r="0.75"><stop offset="0" stop-color="#fff" stop-opacity="0.9"/><stop offset="0.2" stop-color="#fff" stop-opacity="0"/><stop offset="0.55" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.45"/></radialGradient>' +
             '<filter id="bl" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="3"/></filter>' +
@@ -379,7 +392,7 @@
         bg.push('<ellipse cx="170" cy="215" rx="170" ry="215" fill="url(#au)"/>');
         for (i = 0; i < 8; i++) {   // 星から広がる光の筋
             var ra = Math.PI / 2 + (i - 3.5) * 0.3, rw = 0.045;
-            bg.push('<path d="M170 30L' + f(170 + Math.cos(ra - rw) * 400) + ' ' + f(30 + Math.sin(ra - rw) * 400) + 'L' + f(170 + Math.cos(ra + rw) * 400) + ' ' + f(30 + Math.sin(ra + rw) * 400) + 'Z" fill="rgba(255,236,160,0.06)"/>');
+            bg.push('<path d="M170 30L' + f(170 + Math.cos(ra - rw) * 400) + ' ' + f(30 + Math.sin(ra - rw) * 400) + 'L' + f(170 + Math.cos(ra + rw) * 400) + ' ' + f(30 + Math.sin(ra + rw) * 400) + 'Z" fill="rgba(255,236,160,0.03)"/>');
         }
         for (i = 0; i < 9; i++) {   // ぼかした光の玉(ボケ)
             bg.push('<circle cx="' + f(R() * 340) + '" cy="' + f(60 + R() * 330) + '" r="' + f(8 + R() * 14) + '" fill="' + BULB[i % 5] + '" opacity="' + f(0.1 + R() * 0.12) + '" filter="url(#bk)"/>');
@@ -471,8 +484,7 @@
             var ang = -Math.PI / 2 + m * Math.PI / 5, rd = m % 2 ? ri : ro;
             pts.push({ x: sx + Math.cos(ang) * rd, y: sy + Math.sin(ang) * rd });
         }
-        near.push('<circle class="bulb" cx="170" cy="30" r="42" fill="url(#ts)"/>');
-        near.push('<path class="bulb b" d="M170 -6V66M134 30H206" stroke="#FFF8D0" stroke-width="1.2" stroke-linecap="round" opacity="0.7"/>');
+        near.push('<circle class="bulb" cx="170" cy="30" r="30" fill="url(#ts)"/>');
         for (m = 0; m < 10; m += 2) {
             var o = pts[m], pv = pts[(m + 9) % 10], nx = pts[(m + 1) % 10];
             near.push('<polygon points="' + f(sx) + ',' + f(sy) + ' ' + f(o.x) + ',' + f(o.y) + ' ' + f(pv.x) + ',' + f(pv.y) + '" fill="#FFE57F"/>');
@@ -669,13 +681,41 @@
             renderTree(); renderForm(); renderAdvent(); renderList();
         }).catch(function () { toast('通信に失敗しました'); });
     }
-    // クリスマスまでのカウントダウン
+    // クリスマスまでのカウントダウン(秒まで)
     (function () {
         var c = $('countdown');
         if (!c) return;
-        var now = new Date(), t0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-        var diff = Math.round((new Date(now.getFullYear(), 11, 25) - t0) / 86400000);
-        c.textContent = diff > 1 ? 'クリスマスまで あと ' + diff + ' 日' : diff === 1 ? 'いよいよ明日はクリスマス' : diff === 0 ? 'Merry Christmas!' : '';
+        var labels = ['Days', 'Hours', 'Min', 'Sec'], nums = [], timer = 0;
+        c.setAttribute('role', 'timer');
+        c.setAttribute('aria-label', 'クリスマスまでの残り時間');
+        labels.forEach(function (l, i) {
+            if (i) c.appendChild(el('span', 'cd-sep', ':'));
+            var box = el('div', 'cd-u'), n = el('span', 'cd-n', '00');
+            box.appendChild(n); box.appendChild(el('span', 'cd-l', l));
+            c.appendChild(box); nums.push(n);
+        });
+        function pad(v) { return v < 10 ? '0' + v : String(v); }
+        function tick() {
+            var now = new Date(), ms = new Date(now.getFullYear(), 11, 25) - now;
+            if (ms <= 0) {
+                clearInterval(timer);
+                c.textContent = '';
+                c.removeAttribute('role');
+                if (c.previousElementSibling) c.previousElementSibling.hidden = true;
+                c.appendChild(el('span', 'cd-done', 'Merry Christmas!'));
+                return;
+            }
+            var v = [Math.floor(ms / 86400000), Math.floor(ms / 3600000) % 24, Math.floor(ms / 60000) % 60, Math.floor(ms / 1000) % 60];
+            for (var i = 0; i < 4; i++) {
+                var t = pad(v[i]);
+                if (nums[i].textContent !== t) {
+                    nums[i].textContent = t;
+                    nums[i].classList.remove('tick'); void nums[i].offsetWidth; nums[i].classList.add('tick');
+                }
+            }
+        }
+        tick();
+        timer = setInterval(tick, 1000);
     })();
     // ツリーの絵を組み立てる
     $('tree-art').innerHTML = treeSVG();
