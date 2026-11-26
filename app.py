@@ -982,8 +982,6 @@ THREAD_CATEGORY_LABELS = {c[0]: c[1] for c in THREAD_CATEGORIES}
 # 一般ユーザー('user' / 空)は表示しない。
 ROLE_BADGES = {
     'admin':     {'label': '管理人★',           'cls': 'role-admin'},
-    'sub_admin': {'label': '副管理人・会計',     'cls': 'role-sub-admin'},
-    'moderator': {'label': 'モデレーター',       'cls': 'role-moderator'},
     'pr':        {'label': '公式広報',           'cls': 'role-pr'},
     'proposal':  {'label': '提案収集長',         'cls': 'role-proposal'},
     'log':       {'label': 'まとめ・ログ編纂係', 'cls': 'role-log'},
