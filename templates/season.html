@@ -214,7 +214,7 @@
 {% if closed %}
     <div class="card closed-box">
         <div class="big icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5Q15.5 7 16.5 9.5H15Q19 13 20 15.5H18.5Q22 18.5 22.5 21H1.5Q2 18.5 5.5 15.5H4Q5 13 9 9.5H7.5Q8.5 7 12 2.5Z"/><rect x="10.7" y="21" width="2.6" height="2.5" rx="0.6"/></svg></div>
-        <h1>クリスマス特設ページは、お休み中です</h1>
+        <h1>クリスマス特設ページは、いまはお休み中です</h1>
         <p class="sub">毎年12月1日〜12月26日だけの期間限定ページです。<br>また12月に会いましょう！</p>
         <p><a href="/">ロビーへもどる</a></p>
     </div>
@@ -375,8 +375,8 @@
             '<linearGradient id="sk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0B1B38"/><stop offset="0.65" stop-color="#1B3A66"/><stop offset="1" stop-color="#3B6A9C"/></linearGradient>' +
             '<radialGradient id="au" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#FFE9A8" stop-opacity="0.24"/><stop offset="1" stop-color="#FFE9A8" stop-opacity="0"/></radialGradient>' +
             '<radialGradient id="gs" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#F4F8FF"/><stop offset="0.6" stop-color="#C9D9F0" stop-opacity="0.9"/><stop offset="1" stop-color="#9DB6D9" stop-opacity="0"/></radialGradient>' +
-            '<linearGradient id="tg" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#2F9A52"/><stop offset="0.42" stop-color="#1B7239"/><stop offset="1" stop-color="#0A3319"/></linearGradient>' +
-            '<linearGradient id="tr" x1="0" y1="0" x2="1" y2="0"><stop offset="0.4" stop-color="#001A08" stop-opacity="0"/><stop offset="1" stop-color="#001A08" stop-opacity="0.5"/></linearGradient>' +
+            '<linearGradient id="tg" gradientUnits="userSpaceOnUse" x1="20" y1="0" x2="320" y2="0"><stop offset="0" stop-color="#2F9A52"/><stop offset="0.42" stop-color="#1B7239"/><stop offset="1" stop-color="#0A3319"/></linearGradient>' +
+            '<linearGradient id="tr" gradientUnits="userSpaceOnUse" x1="20" y1="0" x2="320" y2="0"><stop offset="0.4" stop-color="#001A08" stop-opacity="0"/><stop offset="1" stop-color="#001A08" stop-opacity="0.5"/></linearGradient>' +
             '<linearGradient id="gd" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FFE082"/><stop offset="0.5" stop-color="#FFC93C"/><stop offset="1" stop-color="#C98F0A"/></linearGradient>' +
             '<linearGradient id="tt" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#7A5535"/><stop offset="1" stop-color="#3E2A18"/></linearGradient>' +
             '<radialGradient id="tk" cx="0.5" cy="0.4" r="0.7"><stop offset="0" stop-color="#E24A4A"/><stop offset="1" stop-color="#8A1A1A"/></radialGradient>' +
@@ -405,8 +405,15 @@
         far.push('<rect x="156" y="378" width="28" height="16" fill="url(#tt)"/>');
 
         // 下の段から順に重ねる(上の段が下の段に、ぼかした影を落とす)
+        var TT = [], TD = [];
         for (var k = TIERS.length - 1; k >= 0; k--) {
-            var t = TIERS[k], tips = tipsOf(t), ed = pathOf(tips, 0), td = 'M' + CX + ' ' + t.a + 'L' + ed.slice(1) + 'Z';
+            TT[k] = tipsOf(TIERS[k]);
+            TD[k] = 'M' + CX + ' ' + TIERS[k].a + 'L' + pathOf(TT[k], 0).slice(1) + 'Z';
+        }
+        // 輪郭は全部の段のうしろにまとめて引く(外側のふちだけに出て、段のあいだに線が出ない)
+        TD.forEach(function (d) { mid.push('<path d="' + d + '" fill="none" stroke="#06260F" stroke-width="5" stroke-linejoin="round"/>'); });
+        for (var k = TIERS.length - 1; k >= 0; k--) {
+            var t = TIERS[k], tips = TT[k], ed = pathOf(tips, 0), td = TD[k];
             if (k < TIERS.length - 1) {
                 mid.push('<path clip-path="url(#c' + (k + 1) + ')" filter="url(#bl)" d="M' + CX + ' ' + (t.a + 11) + 'L' + pathOf(tips, 11).slice(1) + 'Z" fill="rgba(0,20,8,0.55)"/>');
             }
@@ -426,10 +433,8 @@
             }
             for (i = 0; i < 5; i++) mid.push('<path clip-path="url(#c' + k + ')" d="' + B[i].join('') + '" stroke="' + PAL[i] + '" stroke-width="9" stroke-linecap="round" fill="none"/>');
             mid.push('<path d="' + td + '" fill="url(#tr)"/>');
-            mid.push('<path d="' + td + '" fill="none" stroke="#06260F" stroke-width="2.6" stroke-linejoin="round"/>');
 
-            // 左側のハイライトと、枝先の雪
-            mid.push('<path d="M' + CX + ' ' + t.a + 'L' + f(CX - t.w) + ' ' + t.b + '" stroke="rgba(255,255,255,0.22)" stroke-width="2" fill="none"/>');
+            // 枝先の雪
             mid.push('<path d="' + ed + '" stroke="rgba(255,255,255,0.8)" stroke-width="3.2" stroke-dasharray="10 10" stroke-linecap="round" fill="none"/>');
             // 枝先から下がる玉(つやつや)
             for (i = 1; i < tips.length - 1; i += 2) {
@@ -442,23 +447,33 @@
             }
         }
 
-        // 金のモール(ゆるくたれる)。電球はモールにぶら下げる
-        TIERS.forEach(function (t) {
-            var y1 = t.b - 30, hw1 = (y1 - t.a) / (t.b - t.a) * t.w - 6;
-            var d1 = 'M' + f(CX - hw1) + ' ' + f(y1) + 'Q' + CX + ' ' + f(y1 + 26) + ' ' + f(CX + hw1) + ' ' + f(y1);
-            near.push('<path d="' + d1 + '" transform="translate(0 2.5)" stroke="rgba(0,0,0,0.3)" stroke-width="3.6" fill="none" stroke-linecap="round"/>');
-            near.push('<path d="' + d1 + '" stroke="url(#gd)" stroke-width="3.2" fill="none" stroke-linecap="round"/>');
-            near.push('<path d="' + d1 + '" stroke="#FFF8E1" stroke-width="1" stroke-dasharray="2 6" fill="none" stroke-linecap="round"/>');
-            var n = Math.max(3, Math.round(hw1 * 2 / 24));
-            for (var j = 0; j < n; j++) {
-                var u = (j + 0.5) / n, bx = CX + hw1 * (2 * u - 1), by = y1 + 52 * u * (1 - u) + 5;
-                var c = BULB[(near.length + j) % BULB.length];
-                near.push('<g class="bulb ' + 'abc'.charAt(j % 3) + '"><circle cx="' + f(bx) + '" cy="' + f(by + 2) + '" r="10" fill="' + c + '" opacity="0.3"/>' +
+        // 金のモールと電球: 木にらせん状に巻きつける(前を通る側だけ見える)。段をまたいで途切れない
+        near.push('<clipPath id="ct">' + TD.map(function (d) { return '<path d="' + d + '"/>'; }).join('') + '</clipPath>');
+        var TURNS = 6, Y0 = 74, Y1 = 366, ST = 24, strand = [], lights = [];
+        function spiralAt(th) {   // th: 巻きつく角度(0が真正面)
+            var y = Y0 + (th + Math.PI / 2) / (2 * Math.PI * TURNS) * (Y1 - Y0), r = 0.44 * (y - 46);
+            return { x: CX + r * Math.sin(th), y: y + r * 0.1 * Math.cos(th), r: r };
+        }
+        for (var sm = 0; sm < TURNS; sm++) {
+            var a0 = 2 * Math.PI * sm - Math.PI / 2, sp = [], q;
+            for (q = 0; q <= ST; q++) { var pq = spiralAt(a0 + Math.PI * q / ST); sp.push(f(pq.x) + ' ' + f(pq.y)); }
+            var dd = 'M' + sp.join('L');
+            strand.push('<path d="' + dd + '" transform="translate(0 2.5)" stroke="rgba(0,0,0,0.3)" stroke-width="3.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>' +
+                '<path d="' + dd + '" stroke="url(#gd)" stroke-width="3.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>' +
+                '<path d="' + dd + '" stroke="#FFF8E1" stroke-width="1" stroke-dasharray="2 6" fill="none" stroke-linecap="round"/>');
+            var nb = Math.max(3, Math.round(Math.PI * spiralAt(a0 + Math.PI / 2).r / 22));
+            for (var j = 0; j < nb; j++) {
+                var pb = spiralAt(a0 + Math.PI * (j + 0.5) / nb);
+                if (Math.abs(pb.x - CX) > halfW(pb.y) - 5) continue;
+                var c = BULB[(sm * 3 + j) % BULB.length], bx = pb.x, by = pb.y + 5;
+                lights.push('<g class="bulb ' + 'abc'.charAt(j % 3) + '"><circle cx="' + f(bx) + '" cy="' + f(by + 2) + '" r="10" fill="' + c + '" opacity="0.3"/>' +
                     '<rect x="' + f(bx - 1.3) + '" y="' + f(by - 3) + '" width="2.6" height="3.4" fill="#3A3A3A"/>' +
                     '<circle cx="' + f(bx) + '" cy="' + f(by + 2) + '" r="3.8" fill="' + c + '"/>' +
                     '<circle cx="' + f(bx - 0.9) + '" cy="' + f(by + 1) + '" r="0.9" fill="#fff" opacity="0.9"/></g>');
             }
-        });
+        }
+        near.push('<g clip-path="url(#ct)">' + strand.join('') + '</g>');
+        near.push(lights.join(''));
 
         // ツリースカートとプレゼント
         near.push('<path d="M140 385H200L195 410Q170 417 145 410Z" fill="url(#tk)"/>');
