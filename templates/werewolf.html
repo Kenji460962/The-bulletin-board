@@ -459,7 +459,7 @@ function render(j){
   if(canAbstain){
     const ab = me.vote_target === -1;
     $('abstainBtn').className = ab ? 'sel' : 'ghost';
-    $('abstainBtn').textContent = ab ? '✓ 投票しない(棄権)を選択中' : '投票しない(棄権)';
+    $('abstainBtn').textContent = ab ? '投票しない(棄権)を選択中' : '投票しない(棄権)';
   }
 
   // チャット
