@@ -10,8 +10,7 @@
   waiting(募集) → night(夜) → day(昼の議論) → vote(投票) → night → ... → end(終了)
   ・最初の夜は、部屋作成時の設定(first_attack)で「襲撃なし(占いだけ)」か「襲撃・護衛あり」を選べる(既定: なし)
   ・投票が同数なら1回だけ決選投票、それも同数ならランダムで1人処刑
-  ・「投票しない(棄権)」も選べる。棄権は無効票扱いで、全員が棄権した場合はその日の処刑なし
-    (時間切れで未投票の人がいて有効票が0のときは、従来どおりランダムで1人処刑)
+  ・「投票しない(棄権)」も選べる。棄権・未投票は無効票扱いで、有効票が1票もなければその日の処刑なし
 
 ■ 役職(人数で自動決定。role_set() 参照)
   村人 / 人狼 / 占い師 / 騎士 / 霊媒師 / 狂人(人狼陣営だが占い結果は「人狼ではない」)
@@ -380,14 +379,14 @@ async def _tally_votes(room, players) -> bool:
     if counts:
         top = max(counts.values())
         tied = sorted(s for s, c in counts.items() if c == top)
-    elif abstained and all(p['vote_target'] == ABSTAIN for p in alive):
-        # 全員が明示的に棄権 → 処刑なし
+    else:
+        # 有効票が1票もない(全員が棄権、または棄権と未投票だけ) → 処刑なし
         tied = []
         no_execution = True
-        msgs.append(_sys(code, '全員が投票を棄権したため、今日は処刑なしです。'))
-    else:
-        tied = sorted(candidates) if candidates else [p['seat'] for p in alive]
-        msgs.append(_sys(code, '有効な投票がなかったため、ランダムに処刑者を決めます。'))
+        if abstained == len(alive):
+            msgs.append(_sys(code, '全員が投票を棄権したため、今日は処刑なしです。'))
+        else:
+            msgs.append(_sys(code, '有効な投票がなかったため、今日は処刑なしです。'))
 
     if len(tied) > 1 and not room['revote'] and counts:
         names = '、'.join(f'No.{s}' for s in tied)
