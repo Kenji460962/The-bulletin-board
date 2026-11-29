@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
+    <meta charset="UTF-8">
     <script src="/static/bbs_fp.js" defer></script>
 
    <!-- Google tag (gtag.js) -->
@@ -14,8 +15,6 @@
     </script>
 
 
-    
-    <meta charset="UTF-8">
     
     <meta name="monetag" content="0e0b60bce08b5f1302c3b3de174cc7af">
 
@@ -50,13 +49,22 @@
 
 
     <title> talk-ch トークちゃんねる </title>
+    <meta name="description" content="talk-ch（トークちゃんねる）は、スレッド掲示板・ゲーム・ポイント機能が楽しめるコミュニティサイトです。">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="talk-ch">
+    <meta property="og:title" content="talk-ch トークちゃんねる">
+    <meta property="og:description" content="スレッド掲示板・ゲーム・ポイント機能が楽しめるコミュニティサイト">
+    <meta property="og:image" content="{{ url_for('static', path='apple-touch-icon.png') }}">
+    <meta name="twitter:card" content="summary">
 
     <script>
         (function() {
-            var saved = localStorage.getItem('talk_ch_theme');
-            if (saved === 'dark') {
-                document.documentElement.setAttribute('data-theme', 'dark');
-            }
+            try {
+                var saved = localStorage.getItem('talk_ch_theme');
+                if (saved === 'dark') {
+                    document.documentElement.setAttribute('data-theme', 'dark');
+                }
+            } catch (e) {}
             try {
                 var fs = parseFloat(localStorage.getItem('talk_ch_font_scale'));
                 if (fs >= 0.7 && fs <= 1.6) document.documentElement.style.setProperty('--fs-scale', fs);
@@ -187,7 +195,8 @@
             flex: 1 1 auto;
             min-height: 0; /* flex子要素を正しく縮められるようにし、内部スクロールを機能させる */
             overflow-y: auto;
-            padding: 18px 14px 12px;
+            --sb-pad-x: 14px;
+            padding: 18px var(--sb-pad-x) 12px;
         }
 
         /* ---- サイドバー最下部：ログイン中のみ、アイコン＋ユーザー名のカードと
@@ -259,17 +268,28 @@
         .sidebar-logout-btn svg { width: 18px; height: 18px; }
         .sidebar-logout-btn:hover { border-color: var(--red); color: var(--red); }
 
-        .brand-block { padding: 2px 8px 16px; border-bottom: 1px solid var(--card-border); margin-bottom: 10px; }
-
+        /* ---- ブランド部：区切り線をやめ、ロゴを角丸タイルにして
+           余白だけで下のメニューと分ける。 ---- */
+        .brand-block {
+            margin: 0;
+            padding: 4px 8px 4px;
+        }
         .brand-name {
-            display: flex; align-items: center; gap: 8px;
-            font-size: calc(24px * var(--fs-scale, 1)); font-weight: 800; letter-spacing: -0.01em;
-            margin: 0 0 4px;
+            display: flex; align-items: center; gap: 10px;
+            font-size: calc(22px * var(--fs-scale, 1)); font-weight: 800; letter-spacing: -0.01em;
+            line-height: 1.2;
+            margin: 0 0 10px;
             color: var(--text);
         }
-        .brand-name img { width: 28px; height: 28px; border-radius: var(--radius-sm); display: block; }
+        .brand-name img {
+            width: 34px; height: 34px; display: block;
+            border-radius: 9px;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+        }
         .brand-name .accent { color: var(--primary); }
-        .brand-sub { font-size: calc(12px * var(--fs-scale, 1)); color: var(--text-muted); }
+        .brand-sub { font-size: calc(12px * var(--fs-scale, 1)); color: var(--text-muted); line-height: 1.5; }
+        /* ブランド部とメニューの間は線ではなく余白で区切る */
+        .brand-block + .side-section-label { padding-top: 22px; }
 
         .side-section-label {
             font-size: calc(11px * var(--fs-scale, 1));
@@ -1102,7 +1122,7 @@
         /* ---- タブレット幅（iPad縦横含む：〜1024px） ---- */
         @media (max-width: 1024px) {
             .sidebar { width: 210px; flex: 0 0 210px; }
-            .sidebar-scroll { padding: 16px 12px 10px; }
+            .sidebar-scroll { --sb-pad-x: 12px; padding: 16px var(--sb-pad-x) 10px; }
             .sidebar-account { padding: 8px 12px 16px; }
             .main-wrap { padding: 18px 22px 40px; }
             .main-col { max-width: 100%; }
@@ -1139,7 +1159,7 @@
                 z-index: 1001;
                 box-shadow: 2px 0 16px rgba(0, 0, 0, 0.15);
             }
-            .sidebar-scroll { padding: 18px 14px 12px; }
+            .sidebar-scroll { --sb-pad-x: 14px; padding: 18px var(--sb-pad-x) 12px; }
             .sidebar-account { padding: 10px 14px 20px; }
             .sidebar.open { transform: translateX(0); }
 
@@ -1262,12 +1282,12 @@
                     <img src="{{ url_for('static', path='favicon.webp') }}" alt="talk-ch">
                     <span class="nobreak">talk<span class="accent">-ch</span></span>
                 </p>
-                <div class="brand-sub">Christmas is just around the corner!🎄</div>
+                <div class="brand-sub">{{ season_message | default('Christmas is just around the corner!🎄') }}</div>
             </div>
 
             <div class="side-section-label">メニュー</div>
             <nav class="side-nav">
-                <button class="side-nav-item active" data-tab="lobby-tab" onclick="switchTab('lobby-tab', this)">
+                <button class="side-nav-item active" aria-current="page" data-tab="lobby-tab" onclick="switchTab('lobby-tab', this)">
                     <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9a1 1 0 0 0 1 1h4v-6h3v6h4a1 1 0 0 0 1-1v-9"/></svg></span>
                     <span class="nav-label">ロビー</span>
                 </button>
@@ -2809,11 +2829,11 @@
                 let opHtml = '名無しさん';
                 if (CURRENT_MEMBER) {
                     const avatarHtml = CURRENT_MEMBER.iconPath
-                        ? `<img src="${CURRENT_MEMBER.iconPath}" alt="" loading="lazy">`
+                        ? `<img src="${escapeHtml(String(CURRENT_MEMBER.iconPath))}" alt="" loading="lazy">`
                         : escapeHtml((CURRENT_MEMBER.username || '?').slice(0, 1));
                     opHtml = `
                         <span class="thread-op-avatar">${avatarHtml}</span>
-                        <a href="/profile/${CURRENT_MEMBER.publicId}" target="_blank" style="color: inherit; text-decoration: none;">${escapeHtml(CURRENT_MEMBER.username)}</a>
+                        <a href="/profile/${encodeURIComponent(CURRENT_MEMBER.publicId)}" target="_blank" rel="noopener" style="color: inherit; text-decoration: none;">${escapeHtml(CURRENT_MEMBER.username)}</a>
                     `;
                 }
 
@@ -2879,6 +2899,7 @@
         var buttons = document.querySelectorAll('[data-tab]');
         for (var j = 0; j < buttons.length; j++) {
             buttons[j].classList.remove('active');
+            buttons[j].removeAttribute('aria-current');
         }
         var targetSection = document.getElementById(tabId);
         if (targetSection) {
@@ -2886,49 +2907,20 @@
         }
         if (buttonElement) {
             buttonElement.classList.add('active');
+            buttonElement.setAttribute('aria-current', 'page');
         }
         window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
 
 
+    // ?tab=threads|guide|games|profile のとき、対応するタブを開く（タブIDは「<名前>-tab」）
     window.addEventListener('load', function() {
-        var params = new URLSearchParams(window.location.search);
-        var tabParam = params.get('tab');
-        
-        if (tabParam === 'threads') {
-            var btns = document.querySelectorAll('.side-nav-item[data-tab]');
-            for (var k = 0; k < btns.length; k++) {
-                if (btns[k].getAttribute('data-tab') === 'threads-tab') {
-                    switchTab('threads-tab', btns[k]);
-                    break;
-                }
-            }
-        } else if (tabParam === 'guide') {
-            var btns = document.querySelectorAll('.side-nav-item[data-tab]');
-            for (var k = 0; k < btns.length; k++) {
-                if (btns[k].getAttribute('data-tab') === 'guide-tab') {
-                    switchTab('guide-tab', btns[k]);
-                    break;
-                }
-            }
-        } else if (tabParam === 'games') {
-            var btns = document.querySelectorAll('.side-nav-item[data-tab]');
-            for (var k = 0; k < btns.length; k++) {
-                if (btns[k].getAttribute('data-tab') === 'games-tab') {
-                    switchTab('games-tab', btns[k]);
-                    break;
-                }
-            }
-        } else if (tabParam === 'profile') {
-            var btns = document.querySelectorAll('[data-tab]');
-            for (var k = 0; k < btns.length; k++) {
-                if (btns[k].getAttribute('data-tab') === 'profile-tab') {
-                    switchTab('profile-tab', btns[k]);
-                    break;
-                }
-            }
-        }
+        var tabParam = new URLSearchParams(window.location.search).get('tab');
+        if (!['threads', 'guide', 'games', 'profile'].includes(tabParam)) return;
+        var tabId = tabParam + '-tab';
+        var btn = document.querySelector('[data-tab="' + tabId + '"]');
+        if (btn) switchTab(tabId, btn);
     });
     </script>
 
