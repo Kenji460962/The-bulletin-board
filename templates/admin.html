@@ -73,6 +73,22 @@
     .btn-resolve { background: var(--ok-color); color: #0f172a; }
     .btn-reject { background: none; border: 1px solid var(--border-color) !important; color: var(--text-muted); }
     .btn-reopen { background: var(--accent-color); color: #0f172a; }
+    .btn-danger { background: rgba(244,63,94,0.15); color: var(--danger-color); border: 1px solid var(--danger-color) !important; }
+    .btn-danger:hover { background: var(--danger-color); color: #fff; }
+    .btn-danger:disabled, .report-actions button:disabled { opacity: .5; cursor: not-allowed; }
+    .role-note { font-size: 11.5px; color: var(--text-muted); margin-bottom: 12px; }
+    .mod-box { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border-color); }
+    .mod-box select, .mod-box input {
+        background: var(--bg-color); color: var(--text-main); border: 1px solid var(--border-color);
+        border-radius: 6px; padding: 7px 9px; font-size: 12.5px; max-width: 100%;
+    }
+    .mod-box input.mod-note { flex: 1 1 160px; min-width: 120px; }
+    .mod-box button { border: none; border-radius: 6px; padding: 7px 14px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+    .mod-box .mod-sent { font-size: 12px; color: var(--ok-color); }
+    .badge.status-pending { background: rgba(245,158,11,0.15); color: var(--amber-color); }
+    .badge.status-approved { background: rgba(34,197,94,0.15); color: var(--ok-color); }
+    .badge.status-rejected { background: rgba(148,163,184,0.15); color: var(--text-muted); }
+    .badge.hidden-flag { background: rgba(245,158,11,0.15); color: var(--amber-color); }
 
     /* ---- アクセス解析 ---- */
     .summary-row { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
@@ -112,7 +128,7 @@
 <body>
 
 <div class="header-area">
-    <div class="header-title">🛠️ 管理ダッシュボード</div>
+    <div class="header-title">🛠️ 管理ダッシュボード{% if staff_role == 'dev' %}<span style="font-size:11px;font-weight:600;color:var(--text-muted);margin-left:8px;">（開発部）</span>{% endif %}</div>
     <a href="/">← 掲示板に戻る</a>
 </div>
 
@@ -120,12 +136,18 @@
 
     <div class="view-tabs">
         <button type="button" class="view-tab active" data-view="reports-view">🚩 通報管理（未対応 {{ open_count }} 件）</button>
+        <button type="button" class="view-tab" data-view="proposals-view">📨 {{ '推薦（判断待ち' ~ proposal_pending ~ '件）' if can_moderate else '推薦' }}</button>
+        {% if can_moderate %}<button type="button" class="view-tab" data-view="shadow-view">🔇 開発部のサイレントBAN（{{ dev_shadows|length }}）</button>{% endif %}
+        {% if can_moderate %}<button type="button" class="view-tab" data-view="hidden-view">🙈 非表示中（{{ hidden_list|length }}）</button>{% endif %}
         <button type="button" class="view-tab" data-view="analytics-view">📊 アクセス解析</button>
         {% if is_admin %}<a class="view-link" href="/admin/db">🗄️ データベース</a>{% endif %}
     </div>
 
     <!-- ============ 通報管理 ============ -->
     <div id="reports-view" class="view-panel active">
+        {% if not can_moderate %}
+        <div class="role-note">通報の確認・対応状況の変更・コメントの非表示・{{ dev_shadow_days }}日間のサイレントBANができます。削除とBANは「推薦」として管理者に送られ、管理者が最終判断します。</div>
+        {% endif %}
         <div class="tabs">
             <a class="tab {{ 'active' if status == 'open' else '' }}" href="/admin?status=open">未対応</a>
             <a class="tab {{ 'active' if status == 'resolved' else '' }}" href="/admin?status=resolved">対応済み</a>
@@ -206,12 +228,126 @@
                     <button type="button" class="btn-reopen" data-id="{{ r.id }}" data-status="open">未対応に戻す</button>
                     {% endif %}
                 </div>
+
+                {% set mt = r.target_type %}
+                {% if (mt == 'reply' and r.reply_thread_id) or mt in ['thread', 'user', 'dm'] %}
+                {% set who = {'reply': '投稿者', 'thread': 'スレ主', 'user': 'アカウント', 'dm': 'アカウント'}[mt] %}
+                <div class="mod-box" data-report="{{ r.id }}" data-type="{{ mt }}" data-target="{{ r.target_id }}">
+                    {% if mt == 'reply' and r.reply_hidden %}<span class="badge hidden-flag">🙈 非表示中</span>{% endif %}
+                    <select class="mod-action">
+                        {% if mt == 'reply' and not r.reply_hidden %}<option value="hide">コメントを非表示にする</option>{% endif %}
+                        {% if mt == 'reply' and r.reply_hidden and can_moderate %}<option value="restore">非表示を解除（復元）</option>{% endif %}
+                        {% if mt in ['reply', 'thread'] %}<option value="delete">{{ ('コメント' if mt == 'reply' else 'スレ') ~ ('を完全に削除' if can_moderate else '削除を推薦') }}</option>{% endif %}
+                        <option value="ban">{{ (who ~ 'をBAN') if can_moderate else (who ~ 'のBANを推薦') }}</option>
+                        <option value="shadow">{{ (who ~ 'をサイレントBAN') if can_moderate else (who ~ 'をサイレントBAN（' ~ dev_shadow_days ~ '日間）') }}</option>
+                    </select>
+                    <select class="mod-days" style="display:none;">
+                        <option value="1">1日</option><option value="3" selected>3日</option>
+                        <option value="7">7日</option><option value="14">14日</option><option value="30">30日</option>
+                    </select>
+                    {% if not can_moderate %}<input type="text" class="mod-note" maxlength="300" placeholder="推薦の理由・メモ（任意）">{% endif %}
+                    <button type="button" class="btn-danger mod-go">{{ '実行' if can_moderate else '送信' }}</button>
+                </div>
+                {% endif %}
             </div>
             {% endfor %}
         {% else %}
             <div class="empty-state">該当する通報はありません。</div>
         {% endif %}
     </div>
+
+    <!-- ============ 推薦 ============ -->
+    <div id="proposals-view" class="view-panel">
+        <div class="role-note">
+            {% if can_moderate %}開発部からのBAN・削除・サイレントBANの推薦です。承認するとその場で実行され、却下すると何も起きません。
+            {% else %}あなたが送った推薦の状況です。実行されるのは管理者が承認したときだけです。{% endif %}
+        </div>
+        {% if proposals %}
+            {% for p in proposals %}
+            <div class="report" id="prop-{{ p.id }}">
+                <div class="report-head">
+                    <span class="badge">{{ p.action_label }}{% if p.action == 'shadow' and p.days %}（{{ p.days }}日）{% endif %}</span>
+                    <span class="badge status-{{ p.status }}">{{ {'pending': '判断待ち', 'approved': '承認・実行済み', 'rejected': '却下'}.get(p.status, p.status) }}</span>
+                    <span class="report-time">{{ p.created_at }}</span>
+                </div>
+                <div class="report-target">
+                    対象:
+                    {% if p.target_url %}<a href="{{ p.target_url }}" target="_blank">{{ p.target_label }}</a>{% else %}{{ p.target_label }}{% endif %}
+                </div>
+                {% if p.target_excerpt %}<div class="report-detail">{{ p.target_excerpt }}</div>{% endif %}
+                <div class="report-meta">推薦者: {{ p.proposed_by or '不明' }}</div>
+                {% if p.note %}<div class="report-detail">{{ p.note }}</div>{% endif %}
+                {% if p.status != 'pending' %}
+                <div class="report-meta">判断: {{ p.decided_by or '' }}（{{ p.decided_at }}）{% if p.decision_note %} ／ {{ p.decision_note }}{% endif %}</div>
+                {% endif %}
+                {% if p.status == 'pending' and can_moderate %}
+                <div class="report-actions">
+                    <button type="button" class="btn-danger" data-decide="approve" data-id="{{ p.id }}">承認して実行</button>
+                    <button type="button" class="btn-reject" data-decide="reject" data-id="{{ p.id }}">却下</button>
+                </div>
+                {% endif %}
+            </div>
+            {% endfor %}
+        {% else %}
+            <div class="empty-state">推薦はまだありません。</div>
+        {% endif %}
+    </div>
+
+    {% if can_moderate %}
+    <!-- ============ 開発部のサイレントBAN ============ -->
+    <div id="shadow-view" class="view-panel">
+        <div class="role-note">開発部がかけた、期限内のサイレントBANです。本人には通知されず、書き込みは保存・配信されません。誤りがあればここから解除できます（期限が来れば自動で切れます）。</div>
+        {% if dev_shadows %}
+            {% for g in dev_shadows %}
+            <div class="report" data-shadow-card>
+                <div class="report-head">
+                    <span class="badge">サイレントBAN（{{ g.days }}日）</span>
+                    <span class="report-time">{{ g.banned_at }} 〜 {{ g.expires_at }}</span>
+                </div>
+                <div class="report-target">
+                    対象:
+                    {% if g.target_url %}<a href="{{ g.target_url }}" target="_blank">{{ g.target_label }}</a>{% else %}{{ g.target_label }}{% endif %}
+                </div>
+                {% if g.target_excerpt %}<div class="report-detail">{{ g.target_excerpt }}</div>{% endif %}
+                <div class="report-meta">かけた人: {{ g.by }} ／ BAN対象の識別子: {{ g.key_summary }}</div>
+                <div class="report-actions">
+                    <button type="button" class="btn-resolve" data-release="{{ g.group }}">解除する</button>
+                </div>
+            </div>
+            {% endfor %}
+        {% else %}
+            <div class="empty-state">開発部がかけた有効なサイレントBANはありません。</div>
+        {% endif %}
+    </div>
+
+    <!-- ============ 非表示中 ============ -->
+    <div id="hidden-view" class="view-panel">
+        <div class="role-note">非表示にされたコメントの原文です。復元すると元の表示に戻り、完全削除すると原文と画像が消えて元に戻せません。</div>
+        {% if hidden_list %}
+            {% for h in hidden_list %}
+            <div class="report" id="hidden-{{ h.reply_id }}">
+                <div class="report-head">
+                    <span class="badge hidden-flag">🙈 非表示</span>
+                    <span class="report-time">{{ h.hidden_at }}</span>
+                </div>
+                <div class="report-target">
+                    {% if h.thread_id %}<a href="/thread/{{ h.thread_id }}" target="_blank">スレッド #{{ h.thread_id }} のレス #{{ h.reply_id }}</a>{% else %}レス #{{ h.reply_id }}{% endif %}
+                    ／ 投稿者名: {{ h.author or '名無しさん' }}
+                </div>
+                <div class="report-detail">{{ h.content }}</div>
+                {% if h.image_url %}<div class="report-meta">画像あり: <a href="{{ h.image_url }}" target="_blank" style="color: var(--accent-color);">開く</a></div>{% endif %}
+                <div class="report-meta">非表示にした人: {{ h.hidden_by or '不明' }}</div>
+                <div class="report-actions">
+                    <button type="button" class="btn-resolve" data-hidden="restore" data-id="{{ h.reply_id }}">復元する</button>
+                    <button type="button" class="btn-danger" data-hidden="delete" data-id="{{ h.reply_id }}">完全に削除</button>
+                </div>
+            </div>
+            {% endfor %}
+        {% else %}
+            <div class="empty-state">非表示中のコメントはありません。</div>
+        {% endif %}
+    </div>
+    {% endif %}
 
     <!-- ============ アクセス解析 ============ -->
     <div id="analytics-view" class="view-panel">
@@ -312,11 +448,12 @@
             document.querySelectorAll('.view-panel').forEach(function(p) { p.classList.remove('active'); });
             btn.classList.add('active');
             document.getElementById(btn.dataset.view).classList.add('active');
+            history.replaceState(null, '', '#' + btn.dataset.view);
         });
     });
 
     /* ---- 通報の対応済み/却下/再オープン ---- */
-    document.querySelectorAll('.report-actions button').forEach(function(btn) {
+    document.querySelectorAll('.report-actions button[data-status]').forEach(function(btn) {
         btn.addEventListener('click', async function() {
             const id = btn.dataset.id;
             const status = btn.dataset.status;
@@ -341,6 +478,179 @@
             }
         });
     });
+
+    /* ---- 対応メニュー(非表示・削除・BAN・サイレントBAN) ----
+       管理者は直接実行、開発部は「推薦」として送信。権限はサーバー側でも必ず確認している。 */
+    const CAN_MODERATE = {{ 'true' if can_moderate else 'false' }};
+    const LABEL = { reply: '投稿者', thread: 'スレ主', user: 'アカウント', dm: 'アカウント' };
+
+    async function postJson(url, body) {
+        const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body || {})
+        });
+        return await res.json();
+    }
+    function reloadKeepingTab(view) {
+        history.replaceState(null, '', '#' + view);
+        location.reload();
+    }
+
+    document.querySelectorAll('.mod-action').forEach(function(sel) {
+        const box = sel.closest('.mod-box');
+        const days = box.querySelector('.mod-days');
+        const sync = function() { days.style.display = (CAN_MODERATE && sel.value === 'shadow') ? '' : 'none'; };
+        sel.addEventListener('change', sync);
+        sync();
+    });
+
+    document.querySelectorAll('.mod-go').forEach(function(btn) {
+        btn.addEventListener('click', async function() {
+            const box = btn.closest('.mod-box');
+            const type = box.dataset.type, target = box.dataset.target, reportId = box.dataset.report;
+            const action = box.querySelector('.mod-action').value;
+            const daysVal = parseInt(box.querySelector('.mod-days').value, 10);
+            const noteEl = box.querySelector('.mod-note');
+            const note = noteEl ? noteEl.value.trim() : '';
+            const who = LABEL[type];
+
+            let msg;
+            if (action === 'hide')         msg = 'このコメントを非表示にします(管理者があとで復元できます)。よろしいですか？';
+            else if (action === 'restore') msg = 'このコメントの非表示を解除して元に戻します。よろしいですか？';
+            else if (!CAN_MODERATE && action === 'shadow') msg = who + 'を{{ dev_shadow_days }}日間サイレントBANします。本人には通知されません。よろしいですか？(かけた内容は管理者に表示されます)';
+            else if (!CAN_MODERATE)        msg = '管理者に推薦を送ります(この時点では何も実行されません)。よろしいですか？';
+            else if (action === 'delete')  msg = (type === 'thread' ? 'このスレッドを削除します(スレ内のレスも全て消えます)。' : 'このコメントを完全に削除します。') + 'よろしいですか？';
+            else if (action === 'ban')     msg = who + 'をBANします。会員ならアカウントが削除され、ゲストなら端末単位でBANされます。よろしいですか？';
+            else                           msg = who + 'を' + daysVal + '日間サイレントBANします。よろしいですか？';
+            if (!confirm(msg)) return;
+
+            const card = document.getElementById('report-' + reportId);
+            const buttons = card ? card.querySelectorAll('button') : [btn];
+            buttons.forEach(function(b) { b.disabled = true; });
+            const fail = function(text) {
+                alert(text || '処理に失敗しました。');
+                buttons.forEach(function(b) { b.disabled = false; });
+            };
+            try {
+                if (action === 'hide' || action === 'restore') {
+                    const data = await postJson('/api/admin/' + action, { reply_id: target });
+                    if (!data.success) return fail(data.error);
+                    return reloadKeepingTab('reports-view');
+                }
+                if (!CAN_MODERATE && action === 'shadow') {
+                    const data = await postJson('/api/admin/shadow_ban', { target_type: type, target_id: target });
+                    if (!data.success) return fail(data.error);
+                    box.innerHTML = '<span class="mod-sent">✅ {{ dev_shadow_days }}日間のサイレントBANをかけました（管理者が確認・解除できます）</span>';
+                    buttons.forEach(function(b) { b.disabled = false; });
+                    return;
+                }
+                if (!CAN_MODERATE) {
+                    const data = await postJson('/api/admin/proposals', {
+                        action: action, target_type: type, target_id: target,
+                        days: daysVal, note: note, report_id: reportId
+                    });
+                    if (!data.success) return fail(data.error);
+                    box.innerHTML = '<span class="mod-sent">✅ 管理者に推薦を送りました（「推薦」タブで状況を確認できます）</span>';
+                    buttons.forEach(function(b) { b.disabled = false; });
+                    return;
+                }
+                let data;
+                if (action === 'delete')      data = await postJson('/api/admin/' + type + '/' + encodeURIComponent(target) + '/delete');
+                else if (action === 'ban')    data = await postJson('/api/admin/ban', { target_type: type, target_id: target });
+                else                          data = await postJson('/api/admin/shadow_ban', { target_type: type, target_id: target, days: daysVal });
+                if (!data.success) return fail(data.error);
+                // 処理できたら、この通報は「対応済み」にして一覧から外す
+                try { await postJson('/api/admin/reports/' + reportId + '/status', { status: 'resolved' }); } catch (e) {}
+                if (card) card.remove();
+            } catch (e) {
+                fail('通信に失敗しました。');
+            }
+        });
+    });
+
+    /* ---- 推薦への判断(管理者) ---- */
+    document.querySelectorAll('button[data-decide]').forEach(function(btn) {
+        btn.addEventListener('click', async function() {
+            const decision = btn.dataset.decide, id = btn.dataset.id;
+            let note = '';
+            if (decision === 'approve') {
+                if (!confirm('この推薦を承認して、今すぐ実行します。よろしいですか？')) return;
+            } else {
+                const r = prompt('却下の理由(任意。空のままでも却下できます)');
+                if (r === null) return;
+                note = r.trim();
+            }
+            const card = document.getElementById('prop-' + id);
+            const buttons = card ? card.querySelectorAll('button') : [btn];
+            buttons.forEach(function(b) { b.disabled = true; });
+            try {
+                const data = await postJson('/api/admin/proposals/' + id + '/decide', { decision: decision, note: note });
+                if (!data.success) {
+                    alert(data.error || '処理に失敗しました。');
+                    buttons.forEach(function(b) { b.disabled = false; });
+                    return;
+                }
+                reloadKeepingTab('proposals-view');
+            } catch (e) {
+                alert('通信に失敗しました。');
+                buttons.forEach(function(b) { b.disabled = false; });
+            }
+        });
+    });
+
+    /* ---- 開発部のサイレントBANの解除(管理者) ---- */
+    document.querySelectorAll('button[data-release]').forEach(function(btn) {
+        btn.addEventListener('click', async function() {
+            if (!confirm('このサイレントBANを解除します。よろしいですか？')) return;
+            btn.disabled = true;
+            try {
+                const data = await postJson('/api/admin/shadow_release', { group: btn.dataset.release });
+                if (!data.success) {
+                    alert(data.error || '解除に失敗しました。');
+                    btn.disabled = false;
+                    return;
+                }
+                reloadKeepingTab('shadow-view');
+            } catch (e) {
+                alert('通信に失敗しました。');
+                btn.disabled = false;
+            }
+        });
+    });
+
+    /* ---- 非表示中のコメント: 復元 / 完全削除(管理者) ---- */
+    document.querySelectorAll('button[data-hidden]').forEach(function(btn) {
+        btn.addEventListener('click', async function() {
+            const kind = btn.dataset.hidden, id = btn.dataset.id;
+            if (!confirm(kind === 'restore' ? 'このコメントを元に戻します。よろしいですか？'
+                                            : 'このコメントを完全に削除します。原文と画像は元に戻せません。よろしいですか？')) return;
+            const card = document.getElementById('hidden-' + id);
+            const buttons = card ? card.querySelectorAll('button') : [btn];
+            buttons.forEach(function(b) { b.disabled = true; });
+            try {
+                const data = kind === 'restore'
+                    ? await postJson('/api/admin/restore', { reply_id: id })
+                    : await postJson('/api/admin/reply/' + encodeURIComponent(id) + '/delete');
+                if (!data.success) {
+                    alert(data.error || '処理に失敗しました。');
+                    buttons.forEach(function(b) { b.disabled = false; });
+                    return;
+                }
+                reloadKeepingTab('hidden-view');
+            } catch (e) {
+                alert('通信に失敗しました。');
+                buttons.forEach(function(b) { b.disabled = false; });
+            }
+        });
+    });
+
+    /* ---- 再読み込み後に、開いていたタブへ戻す ---- */
+    (function() {
+        const view = (location.hash || '').replace('#', '');
+        const tab = view && document.querySelector('.view-tab[data-view="' + view + '"]');
+        if (tab) tab.click();
+    })();
 
     {% if trend %}
     /* ---- PV推移グラフ（自前canvas描画。ライブラリ追加なし） ---- */
