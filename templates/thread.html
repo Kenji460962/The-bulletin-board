@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
+    <meta charset="UTF-8">
     <script src="/static/bbs_fp.js" defer></script>
 
 
@@ -30,13 +31,18 @@
 
 
     
-    <meta charset="UTF-8">
-    
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     
     <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-3410577348918125" crossorigin="anonymous"></script>
     
     <title>{{ thread.title }}</title>
+    <meta name="description" content="{{ thread.title }} - talk-ch（トークちゃんねる）のスレッド">
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="talk-ch">
+    <meta property="og:title" content="{{ thread.title }}">
+    <meta property="og:description" content="talk-ch（トークちゃんねる）のスレッド">
+    <meta property="og:image" content="{{ url_for('static', path='apple-touch-icon.png') }}">
+    <meta name="twitter:card" content="summary">
 
     <!-- レンダリングブロックを避けるため、フォントCSSは非同期で取得してから適用する -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -50,10 +56,12 @@
 
     <script>
         (function() {
-            var saved = localStorage.getItem('talk_ch_theme');
-            if (saved === 'light') {
-                document.documentElement.setAttribute('data-theme', 'light');
-            }
+            try {
+                var saved = localStorage.getItem('talk_ch_theme');
+                if (saved === 'light') {
+                    document.documentElement.setAttribute('data-theme', 'light');
+                }
+            } catch (e) {}
             try {
                 var fs = parseFloat(localStorage.getItem('talk_ch_font_scale'));
                 if (fs >= 0.7 && fs <= 1.6) document.documentElement.style.setProperty('--fs-scale', fs);
@@ -1131,7 +1139,9 @@
                         const ext = m ? m[1].toLowerCase() : 'woff2';
                         return ({woff2:'woff2', woff:'woff', ttf:'truetype', otf:'opentype'})[ext] || 'woff2';
                     })(reply.font_url);
-                    st.textContent = `@font-face{font-family:'${ffId}';src:url('${reply.font_url}') format('${fmt}');font-display:swap;}`
+                    const safeFontUrl = String(reply.font_url).replace(/[\\'"()\s]/g,
+                        (c) => '%' + c.charCodeAt(0).toString(16).padStart(2, '0'));
+                    st.textContent = `@font-face{font-family:'${ffId}';src:url('${safeFontUrl}') format('${fmt}');font-display:swap;}`
                         + `.post-item.post-font-${reply.font_item_id}{font-family:'${ffId}','Inter',sans-serif;}`;
                     document.head.appendChild(st);
                 }
@@ -1152,14 +1162,17 @@
                 roleCls = 'role-dev';
             }
 
+            const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            }[c]));
             const starHtml = (reply.role === 'admin') ? '★' : '';
             const opHtml = reply.is_op ? `<span style="color: var(--text-muted); font-size: 11px; opacity: 0.7;">(スレ主)</span>` : '';
 
             let imgHtml = '';
             if (reply.image_url) {
                 imgHtml = `
-                    <a href="${reply.image_url}" target="_blank">
-                        <img src="${reply.image_url}" class="post-image" loading="lazy">
+                    <a href="${escapeHtml(reply.image_url)}" target="_blank" rel="noopener">
+                        <img src="${escapeHtml(reply.image_url)}" class="post-image" loading="lazy">
                     </a>
                 `;
             }
@@ -1168,21 +1181,18 @@
                                   && reply.content !== '内容を送信取り消しされました。');
             const adminBtns = `
                     <button type="button" class="more-btn" style="margin-left: auto;" data-kind="reply"
-                            data-id="${reply.id}" data-thread-id="${threadId}"
+                            data-id="${escapeHtml(reply.id)}" data-thread-id="${escapeHtml(threadId)}"
                             data-retract="${canRetract ? '1' : ''}" data-admin="${isAdminUser ? '1' : ''}"
                             aria-haspopup="menu" aria-label="その他の操作">⋯</button>
                 `;
 
             const nameHtml = reply.poster_public_id
-                ? `<a href="/profile/${reply.poster_public_id}" target="_blank" class="${roleCls}" style="text-decoration: none;">${reply.author || '名無しさん'}${starHtml}</a>`
-                : `<span class="${roleCls}">${reply.author || '名無しさん'}${starHtml}</span>`;
+                ? `<a href="/profile/${encodeURIComponent(reply.poster_public_id)}" target="_blank" rel="noopener" class="${roleCls}" style="text-decoration: none;">${escapeHtml(reply.author || '名無しさん')}${starHtml}</a>`
+                : `<span class="${roleCls}">${escapeHtml(reply.author || '名無しさん')}${starHtml}</span>`;
 
-            const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
-                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-            }[c]));
             const avatarInitial = escapeHtml((reply.author || '?').slice(0, 1));
             const avatarHtml = reply.icon_path
-                ? `<span class="post-avatar"><img src="${reply.icon_path}" alt="" loading="lazy" decoding="async"></span>`
+                ? `<span class="post-avatar"><img src="${escapeHtml(reply.icon_path)}" alt="" loading="lazy" decoding="async"></span>`
                 : `<span class="post-avatar">${avatarInitial}</span>`;
 
             replyDiv.innerHTML = `
@@ -1191,8 +1201,8 @@
                     ${avatarHtml}
                     ${nameHtml}
                     ${opHtml}
-                    <span>${reply.date || ''}</span>
-                    <span style="color: var(--text-muted);">ID:${reply.user_id || '???'}</span>
+                    <span>${escapeHtml(reply.date || '')}</span>
+                    <span style="color: var(--text-muted);">ID:${escapeHtml(reply.user_id || '???')}</span>
                     ${adminBtns}
                 </div>
                 <div class="post-content">${reply.content}</div>
