@@ -3,7 +3,6 @@ from fastapi.responses import JSONResponse, HTMLResponse, RedirectResponse, Plai
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
-from starlette.middleware.gzip import GZipMiddleware
 from starlette.concurrency import run_in_threadpool
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -17,7 +16,7 @@ import time
 import re
 import asyncio
 import random
-from urllib.parse import unquote, urlparse, parse_qsl, urlencode, quote
+from urllib.parse import urlparse, parse_qsl, urlencode, quote
 import httpx
 import boto3
 import psutil
@@ -282,6 +281,11 @@ async def _ensure_ban_schema():
             "CREATE INDEX IF NOT EXISTS idx_replies_poster ON replies(poster_public_id)",
             "CREATE INDEX IF NOT EXISTS idx_replies_vtoken ON replies(visitor_token)",
             "CREATE INDEX IF NOT EXISTS idx_replies_vdev ON replies(visitor_dev)",
+            # --- 表示速度用の索引(トップ/スレ表示の COUNT・MAX・並び替えが全件走査にならないように) ---
+            "CREATE INDEX IF NOT EXISTS idx_replies_thread_id ON replies(thread_id, id)",
+            "CREATE INDEX IF NOT EXISTS idx_replies_thread_date ON replies(thread_id, date)",
+            "CREATE INDEX IF NOT EXISTS idx_threads_user ON threads(user_id)",
+            "CREATE INDEX IF NOT EXISTS idx_active_users_loc ON active_users(location, last_seen)",
         ):
             try:
                 await conn.execute(ddl)
