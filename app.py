@@ -240,6 +240,20 @@ async def _ensure_ban_schema():
             "CREATE TABLE IF NOT EXISTS shadow_bans ("
             "shadow_key TEXT PRIMARY KEY, reason TEXT, banned_at TEXT, expires_at TEXT)"
         )
+        # 管理ダッシュボード: 開発部からの推薦(BAN・削除・サイレントBAN)と、非表示にしたレスの退避先
+        await conn.execute(
+            "CREATE TABLE IF NOT EXISTS mod_proposals ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT NOT NULL, target_type TEXT NOT NULL, "
+            "target_id TEXT NOT NULL, days INTEGER, note TEXT, report_id INTEGER, "
+            "proposed_by TEXT, status TEXT NOT NULL DEFAULT 'pending', "
+            "created_at TEXT DEFAULT (datetime('now')), decided_by TEXT, decided_at TEXT, decision_note TEXT)"
+        )
+        await conn.execute("CREATE INDEX IF NOT EXISTS idx_mod_proposals_status ON mod_proposals(status)")
+        await conn.execute(
+            "CREATE TABLE IF NOT EXISTS hidden_replies ("
+            "reply_id INTEGER PRIMARY KEY, author TEXT, content TEXT, user_id TEXT, is_admin INTEGER, "
+            "image_url TEXT, hidden_by TEXT, hidden_at TEXT DEFAULT (datetime('now')))"
+        )
         cur = await conn.execute("PRAGMA table_info(shadow_bans)")
         scols = [r[1] for r in await cur.fetchall()]
         await cur.close()
@@ -2028,9 +2042,28 @@ def get_staff_role(request: Request):
 
 BOARD_MANAGER_ROLES = ['admin', 'sub_admin']
 
+# --- 管理ダッシュボード(/admin)の権限 -------------------------------------------
+# 開発部(dev)に与える権限は、この2つの集合だけで決まる。
+#   DASHBOARD_ROLES      … ダッシュボード(通報一覧・アクセス解析)を開ける / 通報の対応状況を変えられる
+#   BOARD_MANAGER_ROLES  … 上に加えて、レス・スレの削除とアカウントBANができる(admin / sub_admin のみ)
+# DBの閲覧・編集(/admin/db)は admin_db.py 側で admin 専用のまま。ここには含めない。
+# 開発部にも削除・BANを許したくなったら、DEV_CAN_MODERATE を True にする。
+DASHBOARD_ROLES = ['admin', 'sub_admin', 'dev']
+DEV_CAN_MODERATE = False
+
 
 def can_manage_board(request: Request):
     return request.session.get('staff_role') in BOARD_MANAGER_ROLES
+
+
+def can_access_dashboard(request: Request):
+    return request.session.get('staff_role') in DASHBOARD_ROLES
+
+
+def can_moderate_from_dashboard(request: Request):
+    """ダッシュボードからの削除・BAN。"""
+    role = request.session.get('staff_role')
+    return role in BOARD_MANAGER_ROLES or (DEV_CAN_MODERATE and role == 'dev')
 
 
 USERNAME_RE = re.compile(
@@ -4796,6 +4829,102 @@ ADMIN_DELETED_TEXT = 'この書き込みは管理員によって削除されま�
 ADMIN_BANNED_TEXT = 'この書き込みは管理員によってBANされました。'
 
 
+HIDDEN_TEXT = 'この書き込みは管理員によって非表示にされました。'
+
+
+async def _purge_hidden(reply_ids: list):
+    """非表示のために退避してあった原文と画像(R2)を完全に消す(復元できなくなる)。
+    レスの完全削除・スレ削除・スレ主BANの前に呼ぶ。退避が無いレスは何もしない。"""
+    if not reply_ids:
+        return
+    try:
+        ph = ",".join("?" * len(reply_ids))
+        rows = await execute_query(
+            f"SELECT reply_id, image_url FROM hidden_replies WHERE reply_id IN ({ph})", list(reply_ids)) or []
+        if not rows:
+            return
+        await execute_query(f"DELETE FROM hidden_replies WHERE reply_id IN ({ph})", list(reply_ids))
+        for r in rows:
+            try:
+                await _delete_r2_key(_r2_key_from_url(r.get('image_url') or ''))
+            except Exception as e:
+                print(f"非表示レスの画像削除エラー(reply={r.get('reply_id')}): {e}")
+    except Exception as e:
+        print(f"非表示レスの退避データ削除エラー: {e}")
+
+
+async def _purge_hidden_in_thread(thread_id: int):
+    try:
+        rows = await execute_query("SELECT id FROM replies WHERE thread_id = ?", [thread_id]) or []
+        await _purge_hidden([r['id'] for r in rows])
+    except Exception as e:
+        print(f"スレ内の非表示レス削除エラー(thread={thread_id}): {e}")
+
+
+async def _hide_reply(reply_id: int, by: str):
+    """レスを「非表示」にする(完全削除ではない)。原文・名前・画像URLを hidden_replies に退避し、
+    画面上は差し替え表示にする。画像ファイル(R2)は消さない。管理者はあとから復元か完全削除を選べる。
+    ポイント(レスボーナス)の取り消しもここでは行わない(完全削除したときに _abone_reply が行う)。
+    戻り値: (ok, メッセージ, HTTPステータス)"""
+    rows = await execute_query(
+        "SELECT thread_id, author, content, user_id, is_admin, image_url, role FROM replies WHERE id = ?", [reply_id])
+    if not rows:
+        return False, "対象のレスが見つかりません。", 404
+    r = rows[0]
+    if r.get('role') or r.get('user_id') == 'STAFF':
+        return False, "スタッフの書き込みは非表示にできません。", 403
+    already = await execute_query("SELECT 1 FROM hidden_replies WHERE reply_id = ?", [reply_id])
+    if already:
+        return True, "既に非表示です。", 200
+    if r.get('user_id') == '???':
+        return False, "既に削除されたレスです。", 409
+    tid = r['thread_id']
+    await execute_query(
+        "INSERT OR IGNORE INTO hidden_replies (reply_id, author, content, user_id, is_admin, image_url, hidden_by) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [reply_id, r.get('author'), r.get('content'), r.get('user_id'), r.get('is_admin') or 0,
+         r.get('image_url') or '', by])
+    await execute_query(
+        "UPDATE replies SET author = ?, content = ?, user_id = ?, is_admin = ?, image_url = ? WHERE id = ?",
+        ['非表示', HIDDEN_TEXT, '???', 0, '', reply_id])
+    _HOT_CACHE.pop(tid, None)
+    try:
+        await manager.broadcast_thread_event(tid, {
+            "type": "reply_deleted", "reply_id": reply_id, "author": "非表示", "text": HIDDEN_TEXT, "image_url": "",
+        })
+        await manager.broadcast_thread_event(tid, {"type": "reply_retracted", "reply_id": reply_id, "text": HIDDEN_TEXT})
+    except Exception as e:
+        print(f"レス非表示の即時配信エラー(reply={reply_id}): {e}")
+    return True, "", 200
+
+
+async def _restore_reply(reply_id: int):
+    """非表示にしたレスを元に戻す。戻り値: (ok, メッセージ, HTTPステータス)"""
+    rows = await execute_query(
+        "SELECT author, content, user_id, is_admin, image_url FROM hidden_replies WHERE reply_id = ?", [reply_id])
+    if not rows:
+        return False, "非表示のレスが見つかりません(既に復元・削除された可能性があります)。", 404
+    h = rows[0]
+    cur = await execute_query("SELECT thread_id FROM replies WHERE id = ?", [reply_id])
+    if not cur:
+        await execute_query("DELETE FROM hidden_replies WHERE reply_id = ?", [reply_id])
+        return False, "元のレスが既に存在しません。", 404
+    tid = cur[0]['thread_id']
+    await execute_query(
+        "UPDATE replies SET author = ?, content = ?, user_id = ?, is_admin = ?, image_url = ? WHERE id = ?",
+        [h.get('author'), h.get('content'), h.get('user_id'), h.get('is_admin') or 0, h.get('image_url') or '', reply_id])
+    await execute_query("DELETE FROM hidden_replies WHERE reply_id = ?", [reply_id])
+    _HOT_CACHE.pop(tid, None)
+    try:
+        await manager.broadcast_thread_event(tid, {
+            "type": "reply_deleted", "reply_id": reply_id, "author": h.get('author'),
+            "text": h.get('content'), "image_url": h.get('image_url') or "",
+        })
+    except Exception as e:
+        print(f"レス復元の即時配信エラー(reply={reply_id}): {e}")
+    return True, "", 200
+
+
 async def _abone_reply(reply_id: int, text: str, thread_id=None) -> bool:
     """管理者によるレスの削除(あぼーん化)。DBの更新に加えて、次の3つを必ず行う。
       ① 画像ファイル(R2)の実体も削除する(URLを知っていれば見られる状態を残さない)
@@ -4808,6 +4937,8 @@ async def _abone_reply(reply_id: int, text: str, thread_id=None) -> bool:
     tid = rows[0]['thread_id']
     if thread_id is not None and int(thread_id) != int(tid):
         return False
+    # 「非表示」にしてあったレスなら、退避してある原文と画像(R2)もここで完全に消す
+    await _purge_hidden([reply_id])
     await execute_query(
         """UPDATE replies SET author = ?, content = ?, user_id = ?, is_admin = ?, image_url = ? 
            WHERE id = ?""",
@@ -5088,6 +5219,8 @@ async def _remove_thread_with_points(thread_id: int, delete_replies: bool = True
     except Exception as e:
         print(f"スレ削除前の画像URL取得エラー: {e}")
         image_rows = []
+    if delete_replies:
+        await _purge_hidden_in_thread(thread_id)    # 非表示にしてあったレスの原文・画像も消す
     await execute_query("DELETE FROM threads WHERE id = ?", [thread_id])
     if delete_replies:
         await execute_query("DELETE FROM replies WHERE thread_id = ?", [thread_id])
@@ -5228,31 +5361,43 @@ async def admin_shadow_bans_delete(request: Request):
     return RedirectResponse(url='/admin/shadow_bans', status_code=303)
 
 
+async def _ban_thread_owner_core(thread_id: int) -> str:
+    """スレ主をBANし、スレの中身を全て「BAN済み」に置き換える。
+    戻り値: 'ok' / 'not_found' / 'protected'(スタッフ)。
+    /ban_thread_owner と管理ダッシュボード(/api/admin/ban)の共通処理。"""
+    thread_res = await execute_query("SELECT ip_address, user_id FROM threads WHERE id = ?", [thread_id])
+    if not thread_res:
+        return 'not_found'
+    owner_ip = thread_res[0].get('ip_address')
+    owner_public_id = thread_res[0].get('user_id')
+    # スレッド作成には必ずログインが必要なため、通常user_idは会員のpublic_id(スレ主は削除対象)。
+    outcome = await ban_target(owner_public_id, owner_ip, None, f'thread_id={thread_id}')
+    if outcome == 'protected':
+        return 'protected'
+    await execute_query("UPDATE threads SET title = ? WHERE id = ?", ['【このスレッドは管理員によってBANされました】', thread_id])
+    await _purge_hidden_in_thread(thread_id)
+    await execute_query("DELETE FROM replies WHERE thread_id = ?", [thread_id])
+    await execute_query(
+        """INSERT INTO replies (thread_id, author, content, user_id, is_admin, role, image_url, ip_address) 
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        [thread_id, 'あぼーん', 'このスレッドの作成者はBANされました。', '???', 0, None, '', owner_ip]
+    )
+    _HOT_CACHE.pop(thread_id, None)
+    try:   # スレを開いている全員に「レスが全て入れ替わった」ことを即時に知らせる(画面側は再読み込みすればよい)
+        await manager.broadcast_thread_event(thread_id, {"type": "thread_reset", "reason": "owner_banned"})
+    except Exception as e:
+        print(f"スレ全削除の即時配信エラー(thread={thread_id}): {e}")
+    return 'ok'
+
+
 @app.post('/ban_thread_owner/{thread_id}')
 async def ban_thread_owner(request: Request, thread_id: int):
     if not can_manage_board(request):
         return text_resp("権限がありません", 403)
     try:
-        thread_res = await execute_query("SELECT ip_address, user_id FROM threads WHERE id = ?", [thread_id])
-        if thread_res:
-            owner_ip = thread_res[0].get('ip_address')
-            owner_public_id = thread_res[0].get('user_id')
-            # スレッド作成には必ずログインが必要なため、通常user_idは会員のpublic_id(スレ主は削除対象)。
-            outcome = await ban_target(owner_public_id, owner_ip, None, f'thread_id={thread_id}')
-            if outcome == 'protected':
-                return text_resp("スタッフアカウントはBAN(削除)できません。", 403)
-            await execute_query("UPDATE threads SET title = ? WHERE id = ?", ['【このスレッドは管理員によってBANされました】', thread_id])
-            await execute_query("DELETE FROM replies WHERE thread_id = ?", [thread_id])
-            await execute_query(
-                """INSERT INTO replies (thread_id, author, content, user_id, is_admin, role, image_url, ip_address) 
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                [thread_id, 'あぼーん', 'このスレッドの作成者はBANされました。', '???', 0, None, '', owner_ip]
-            )
-            _HOT_CACHE.pop(thread_id, None)
-            try:   # スレを開いている全員に「レスが全て入れ替わった」ことを即時に知らせる(画面側は再読み込みすればよい)
-                await manager.broadcast_thread_event(thread_id, {"type": "thread_reset", "reason": "owner_banned"})
-            except Exception as e:
-                print(f"スレ全削除の即時配信エラー(thread={thread_id}): {e}")
+        outcome = await _ban_thread_owner_core(thread_id)
+        if outcome == 'protected':
+            return text_resp("スタッフアカウントはBAN(削除)できません。", 403)
         return RedirectResponse(url='/', status_code=303)
     except Exception as e:
         print(f"スレッドオーナーBANエラー: {e}")
@@ -7457,9 +7602,34 @@ async def api_report(request: Request):
     return json_resp({"success": True})
 
 
+async def _describe_target(tt, tid):
+    """推薦・サイレントBAN一覧に出す「対象」の表示用情報。戻り値: (表示名, リンク, 本文の抜粋)"""
+    label, url, excerpt = f"{tt} {tid}", None, None
+    try:
+        if tt == 'reply' and str(tid).isdigit():
+            rr = await execute_query("SELECT thread_id, author, content FROM replies WHERE id = ?", [int(tid)])
+            if rr:
+                label = f"レス #{tid}（{rr[0].get('author') or '名無しさん'}）"
+                url = f"/thread/{rr[0]['thread_id']}"
+                excerpt = (rr[0].get('content') or '')[:200]
+            else:
+                label = f"レス #{tid}（見つかりません）"
+        elif tt == 'thread' and str(tid).isdigit():
+            tr = await execute_query("SELECT title FROM threads WHERE id = ?", [int(tid)])
+            label = f"スレッド #{tid}" + (f"「{tr[0]['title']}」" if tr else "（見つかりません）")
+            url = f"/thread/{tid}" if tr else None
+        elif tt in ('user', 'dm'):
+            ur = await execute_query("SELECT username FROM users WHERE public_id = ?", [tid])
+            label = f"ユーザー {ur[0]['username']}" if ur else f"ユーザー {tid}（存在しません）"
+            url = f"/profile/{tid}" if ur else None
+    except Exception as e:
+        print(f"対象の説明取得エラー: {e}")
+    return label, url, excerpt
+
+
 @app.get('/admin')
 async def admin_dashboard(request: Request):
-    if not can_manage_board(request):
+    if not can_access_dashboard(request):
         return error_page("権限がありません。", 403)
 
     status = request.query_params.get('status', 'open')
@@ -7542,6 +7712,94 @@ async def admin_dashboard(request: Request):
 
     open_count_res = await execute_query("SELECT COUNT(*) AS cnt FROM reports WHERE status = 'open'")
 
+    # 非表示中のレスに印を付ける(通報カードで「復元」を出すため)
+    try:
+        rep_ids = [int(r['target_id']) for r in reports
+                   if r.get('target_type') == 'reply' and str(r.get('target_id') or '').isdigit()]
+        hidden_now = set()
+        if rep_ids:
+            ph = ",".join("?" * len(rep_ids))
+            hidden_now = {x['reply_id'] for x in (await execute_query(
+                f"SELECT reply_id FROM hidden_replies WHERE reply_id IN ({ph})", rep_ids) or [])}
+        for r in reports:
+            r['reply_hidden'] = (r.get('target_type') == 'reply'
+                                 and str(r.get('target_id') or '').isdigit()
+                                 and int(r['target_id']) in hidden_now)
+    except Exception as e:
+        print(f"非表示状態の取得エラー: {e}")
+
+    # 開発部からの推薦(未判断を先頭に、判断済みは直近だけ)
+    try:
+        proposals = await execute_query(
+            "SELECT * FROM mod_proposals ORDER BY (status = 'pending') DESC, id DESC LIMIT 60") or []
+    except Exception as e:
+        print(f"推薦一覧の取得エラー: {e}")
+        proposals = []
+
+    async def _describe_proposal(pr):
+        pr['action_label'] = PROPOSAL_ACTIONS.get(pr.get('action'), pr.get('action'))
+        pr['created_at'] = _to_jst_string(pr.get('created_at'))
+        pr['decided_at'] = _to_jst_string(pr.get('decided_at'))
+        pr['target_label'], pr['target_url'], pr['target_excerpt'] = await _describe_target(
+            pr.get('target_type'), pr.get('target_id'))
+    if proposals:
+        await asyncio.gather(*[_describe_proposal(pr) for pr in proposals])
+    proposal_pending = sum(1 for pr in proposals if pr.get('status') == 'pending')
+
+    # 開発部がかけた有効なサイレントBAN(管理者のみ。1回の操作でかかった分を1件にまとめる)
+    dev_shadows = []
+    if can_moderate_from_dashboard(request):
+        try:
+            rows = await execute_query(
+                "SELECT shadow_key, reason, banned_at, expires_at FROM shadow_bans "
+                "WHERE (reason LIKE 'dash|dev|%' OR reason LIKE 'cascade:dash|dev|%') "
+                "AND expires_at IS NOT NULL AND expires_at > ? ORDER BY banned_at DESC LIMIT 300",
+                [datetime.utcnow().isoformat()]) or []
+            groups = {}
+            for row in rows:
+                reason = row.get('reason') or ''
+                base = reason[len('cascade:'):] if reason.startswith('cascade:') else reason
+                g = groups.setdefault(base, {'group': base, 'keys': [], 'banned_at': row.get('banned_at'),
+                                             'expires_at': row.get('expires_at')})
+                g['keys'].append(row['shadow_key'])
+                if (row.get('banned_at') or '') < (g['banned_at'] or ''):
+                    g['banned_at'] = row['banned_at']
+                if (row.get('expires_at') or '') > (g['expires_at'] or ''):
+                    g['expires_at'] = row['expires_at']
+            dev_shadows = list(groups.values())
+
+            async def _fill_shadow(g):
+                parts = g['group'].split('|')
+                g['by'] = parts[2] if len(parts) > 2 else '不明'
+                tt, _, tid = (parts[3] if len(parts) > 3 else '').partition('=')
+                g['target_label'], g['target_url'], g['target_excerpt'] = await _describe_target(tt, tid)
+                g['days'] = parts[4].rstrip('d') if len(parts) > 4 else ''
+                kinds = {'t': 'cookie', 'd': '端末', 'm': '会員'}
+                n = {}
+                for k in g['keys']:
+                    n[kinds.get(k[:1], '?')] = n.get(kinds.get(k[:1], '?'), 0) + 1
+                g['key_summary'] = ' / '.join(f"{k}{v}件" for k, v in n.items())
+                g['banned_at'] = _to_jst_string(g['banned_at'])
+                g['expires_at'] = _to_jst_string(g['expires_at'])
+            if dev_shadows:
+                await asyncio.gather(*[_fill_shadow(g) for g in dev_shadows])
+        except Exception as e:
+            print(f"開発部のサイレントBAN一覧の取得エラー: {e}")
+            dev_shadows = []
+
+    # 非表示中のレス一覧(管理者のみ。原文を見て、復元か完全削除かを判断する)
+    hidden_list = []
+    if can_moderate_from_dashboard(request):
+        try:
+            hidden_list = await execute_query(
+                "SELECT h.reply_id, h.author, h.content, h.hidden_by, h.hidden_at, h.image_url, r.thread_id "
+                "FROM hidden_replies h LEFT JOIN replies r ON r.id = h.reply_id "
+                "ORDER BY h.hidden_at DESC LIMIT 100") or []
+            for h in hidden_list:
+                h['hidden_at'] = _to_jst_string(h.get('hidden_at'))
+        except Exception as e:
+            print(f"非表示レス一覧の取得エラー: {e}")
+
     try:
         trend = await execute_query(
             "SELECT substr(created_at, 1, 10) AS day, "
@@ -7593,7 +7851,14 @@ async def admin_dashboard(request: Request):
         'reports': reports,
         'status': status,
         'open_count': open_count_res[0]['cnt'] if open_count_res else 0,
-        'is_admin': request.session.get('staff_role') == 'admin',
+        'is_admin': request.session.get('staff_role') == 'admin',   # DBへのリンク(admin専用)
+        'can_moderate': can_moderate_from_dashboard(request),       # 削除・BANボタン
+        'staff_role': request.session.get('staff_role'),
+        'proposals': proposals,
+        'proposal_pending': proposal_pending,
+        'hidden_list': hidden_list,
+        'dev_shadows': dev_shadows,
+        'dev_shadow_days': DEV_SHADOW_DAYS,
         'trend': trend,
         'summary': summary,
         'popular_threads': popular_threads,
@@ -7619,7 +7884,7 @@ async def admin_analytics(request: Request):
 async def api_admin_delete_thread(request: Request, thread_id: int):
     """管理画面(通報一覧)から直接スレッドを削除するためのAPI。既存の
     /thread/{id}/delete_thread と異なりリダイレクトせずJSONを返す。"""
-    if not can_manage_board(request):
+    if not can_moderate_from_dashboard(request):
         return json_resp({"success": False, "error": "権限がありません。"}, 403)
     try:
         await _remove_thread_with_points(thread_id)
@@ -7634,7 +7899,7 @@ async def api_admin_delete_reply(request: Request, reply_id: int):
     """管理画面(通報一覧)から直接レスを削除(あぼーん化)するためのAPI。
     既存の /thread/{tid}/delete/{rid} と異なりthread_idを必要とせず、
     リダイレクトせずJSONを返す。"""
-    if not can_manage_board(request):
+    if not can_moderate_from_dashboard(request):
         return json_resp({"success": False, "error": "権限がありません。"}, 403)
     try:
         await _abone_reply(reply_id, ADMIN_DELETED_TEXT)
@@ -7644,9 +7909,398 @@ async def api_admin_delete_reply(request: Request, reply_id: int):
     return json_resp({"success": True})
 
 
+# ---------------------------------------------------------------------
+# 管理ダッシュボードの対応(BAN / 削除 / サイレントBAN)の共通処理。
+#   管理者が直接実行する場合と、開発部の推薦を管理者が承認して実行する場合で、同じ関数を使う。
+#   どれも「対象の特定」はサーバー側でIDから行い、クライアントが送った値は信用しない。
+#   戻り値は (成功したか, エラーメッセージ, HTTPステータス)。
+# ---------------------------------------------------------------------
+SHADOW_DAYS_CHOICES = (1, 3, 7, 14, 30)
+# 開発部が自分の判断で直接かけられるサイレントBAN: 期間は固定(1日)。選ばせない。
+# かけた内容は管理ダッシュボードの「開発部のサイレントBAN」で管理者が確認・解除できる。
+# 乱用(まとめて大量にかける)を防ぐため、1人あたり直近24時間の件数にも上限を設ける。
+DEV_SHADOW_DAYS = 1
+DEV_SHADOW_DAILY_LIMIT = 20
+_MOD_TYPES = ('reply', 'thread', 'user', 'dm')
+
+
+async def _mod_ban(target_type: str, target_id: str):
+    """通報対象の投稿者/スレ主/ユーザーをBANする。
+      reply … 投稿者(会員→アカウント削除 / ゲスト→強力BAN)。レス自体もBAN表示に置き換える
+      thread … スレ主(同上)。スレの中身は全て消え、BAN済みスレとして残る
+      user/dm … 会員(target_id は public_id)のアカウントを削除
+    スタッフアカウントは BAN できない。"""
+    if target_type == 'reply':
+        try:
+            reply_id = int(target_id)
+        except ValueError:
+            return False, "BAN対象が不正です。", 400
+        rows = await execute_query(
+            "SELECT ip_address, poster_public_id, visitor_token, visitor_dev, device_hash, fp "
+            "FROM replies WHERE id = ?", [reply_id])
+        if not rows:
+            return False, "対象のレスが見つかりません。", 404
+        r = rows[0]
+        outcome = await ban_target(
+            r.get('poster_public_id'), r.get('ip_address'), r.get('visitor_token'), f'reply_id={reply_id}',
+            r.get('visitor_dev'), r.get('device_hash'), r.get('fp'))
+        if outcome == 'protected':
+            return False, "スタッフアカウントはBAN(削除)できません。", 403
+        await _abone_reply(reply_id, ADMIN_BANNED_TEXT)
+        return True, "", 200
+    if target_type == 'thread':
+        try:
+            thread_id = int(target_id)
+        except ValueError:
+            return False, "BAN対象が不正です。", 400
+        outcome = await _ban_thread_owner_core(thread_id)
+        if outcome == 'not_found':
+            return False, "対象のスレッドが見つかりません。", 404
+        if outcome == 'protected':
+            return False, "スタッフアカウントはBAN(削除)できません。", 403
+        return True, "", 200
+    if target_type in ('user', 'dm'):
+        exists = await execute_query("SELECT id FROM users WHERE public_id = ?", [target_id])
+        if not exists:
+            return False, "そのアカウントは既に存在しません(削除済みの可能性があります)。", 404
+        outcome = await ban_target(target_id, None, None, f'report:{target_type}')
+        if outcome == 'protected':
+            return False, "スタッフアカウントはBAN(削除)できません。", 403
+        return True, "", 200
+    return False, "BAN対象が不正です。", 400
+
+
+async def _mod_delete(target_type: str, target_id: str):
+    """レス・スレッドの削除(開発部の推薦を承認したときに使う)。"""
+    try:
+        tid = int(target_id)
+    except ValueError:
+        return False, "削除対象が不正です。", 400
+    if target_type == 'reply':
+        if not await _abone_reply(tid, ADMIN_DELETED_TEXT):
+            return False, "対象のレスが見つかりません。", 404
+        return True, "", 200
+    if target_type == 'thread':
+        if not await execute_query("SELECT id FROM threads WHERE id = ?", [tid]):
+            return False, "対象のスレッドが見つかりません。", 404
+        await _remove_thread_with_points(tid)
+        return True, "", 200
+    return False, "削除対象が不正です。", 400
+
+
+async def _member_shadow_keys(public_id):
+    if not public_id or public_id in ('STAFF', '???'):
+        return 'not_found', []
+    res = await execute_query("SELECT role FROM users WHERE public_id = ?", [public_id])
+    if not res:
+        return 'not_found', []
+    if (res[0].get('role') or 'user') != 'user':
+        return 'protected', []
+    return 'ok', [f'm:{public_id}']
+
+
+async def _mod_shadow(target_type: str, target_id: str, days: int, by_role: str = 'admin', by_name: str = ''):
+    """期限つきサイレントBAN。書き込みは本人にだけ投稿できたように見え、実際は保存・配信されない。
+    ・reply … そのレスの投稿者(cookie2本 + 会員ID)。連鎖BANも期限つきで付く
+    ・thread / user / dm … 会員ID
+    ・すでに無期限のサイレントBANが付いている識別子は、期限つきで上書きしない(解除してしまうのを防ぐ)"""
+    if days not in SHADOW_DAYS_CHOICES:
+        return False, "期間が不正です。", 400
+    if target_type == 'reply':
+        try:
+            rid = int(target_id)
+        except ValueError:
+            return False, "対象が不正です。", 400
+        status, keys = await _shadow_target_keys(rid)
+        if status is None:
+            return False, "対象のレスが見つかりません。", 404
+    elif target_type == 'thread':
+        try:
+            tid = int(target_id)
+        except ValueError:
+            return False, "対象が不正です。", 400
+        rows = await execute_query("SELECT user_id FROM threads WHERE id = ?", [tid])
+        if not rows:
+            return False, "対象のスレッドが見つかりません。", 404
+        status, keys = await _member_shadow_keys(rows[0].get('user_id'))
+    elif target_type in ('user', 'dm'):
+        status, keys = await _member_shadow_keys(target_id)
+        if status == 'not_found':
+            return False, "そのアカウントは存在しません。", 404
+    else:
+        return False, "対象が不正です。", 400
+    if status == 'protected':
+        return False, "スタッフはサイレントBANできません。", 403
+    if status == 'not_found' or not keys:
+        return False, "識別できる情報がなく、サイレントBANできません。", 409
+
+    ph = ",".join("?" * len(keys))
+    perm = await execute_query(
+        f"SELECT shadow_key FROM shadow_bans WHERE shadow_key IN ({ph}) AND expires_at IS NULL", keys) or []
+    permanent = {r['shadow_key'] for r in perm}
+    keys = [k for k in keys if k not in permanent]
+    if not keys:
+        return False, "既に無期限のサイレントBAN中です。", 409
+    # 理由の形式: dash|かけた人のロール|かけた人の名前|対象の種類=ID|期間 (管理画面が読み取る。連鎖分は先頭に cascade: が付く)
+    await _shadow_add(keys, f'dash|{by_role}|{by_name}|{target_type}={target_id}|{days}d', days=days, cascade=True)
+    return True, "", 200
+
+
+async def _run_mod_action(action: str, target_type: str, target_id: str, days=None):
+    if action == 'ban':
+        return await _mod_ban(target_type, target_id)
+    if action == 'delete':
+        return await _mod_delete(target_type, target_id)
+    if action == 'shadow':
+        return await _mod_shadow(target_type, target_id, int(days or 0))
+    return False, "不明な操作です。", 400
+
+
+async def _resolve_report(report_id, actor_id):
+    """通報を「対応済み」にする(失敗しても本体の処理は成功扱い)。"""
+    if not report_id:
+        return
+    try:
+        await execute_query(
+            "UPDATE reports SET status = 'resolved', handled_by = ?, handled_at = datetime('now') WHERE id = ?",
+            [actor_id, int(report_id)])
+    except Exception as e:
+        print(f"通報の対応済み更新エラー: {e}")
+
+
+def _actor(request: Request) -> str:
+    return request.session.get('staff_name') or str(request.session.get('member_id') or '?')
+
+
+@app.post('/api/admin/ban')
+async def api_admin_ban(request: Request):
+    """管理画面から通報対象をBANする。body: {target_type: 'reply'|'thread'|'user'|'dm', target_id}"""
+    if not can_moderate_from_dashboard(request):
+        return json_resp({"success": False, "error": "権限がありません。"}, 403)
+    body = await get_json_silent(request) or {}
+    target_type = (body.get('target_type') or '').strip()
+    target_id = str(body.get('target_id') or '').strip()
+    if target_type not in _MOD_TYPES or not target_id:
+        return json_resp({"success": False, "error": "BAN対象が不正です。"}, 400)
+    try:
+        ok, msg, code = await _mod_ban(target_type, target_id)
+    except Exception as e:
+        print(f"BANエラー(admin): {e}")
+        return json_resp({"success": False, "error": "BANに失敗しました。"}, 500)
+    if not ok:
+        return json_resp({"success": False, "error": msg}, code)
+    print(f"[ダッシュボードBAN] by={_actor(request)} type={target_type} id={target_id}")
+    return json_resp({"success": True})
+
+
+@app.post('/api/admin/shadow_ban')
+async def api_admin_shadow_ban(request: Request):
+    """期限つきサイレントBAN。body: {target_type, target_id, days: 1|3|7|14|30}
+    ・管理者 … 期間を選べる
+    ・開発部 … 期間は DEV_SHADOW_DAYS(1日)に固定(送られた days は無視)。直近24時間の件数にも上限がある"""
+    role = request.session.get('staff_role')
+    moderator = can_moderate_from_dashboard(request)
+    if not moderator and role != 'dev':
+        return json_resp({"success": False, "error": "権限がありません。"}, 403)
+    body = await get_json_silent(request) or {}
+    target_type = (body.get('target_type') or '').strip()
+    target_id = str(body.get('target_id') or '').strip()
+    if target_type not in _MOD_TYPES or not target_id or '|' in target_id:
+        return json_resp({"success": False, "error": "対象が不正です。"}, 400)
+    actor = _actor(request)
+    if moderator:
+        try:
+            days = int(body.get('days') or 0)
+        except (TypeError, ValueError):
+            days = 0
+    else:
+        days = DEV_SHADOW_DAYS
+        prefix = f'dash|dev|{actor}|'
+        cutoff = (datetime.utcnow() - timedelta(days=1)).isoformat()
+        used = await execute_query(
+            "SELECT COUNT(DISTINCT reason) AS c FROM shadow_bans "
+            "WHERE substr(reason, 1, ?) = ? AND banned_at > ?", [len(prefix), prefix, cutoff])
+        if used and (used[0].get('c') or 0) >= DEV_SHADOW_DAILY_LIMIT:
+            return json_resp({"success": False, "error": f"1日にかけられるサイレントBANの上限({DEV_SHADOW_DAILY_LIMIT}件)に達しました。"}, 429)
+    try:
+        ok, msg, code = await _mod_shadow(target_type, target_id, days, by_role=role or 'admin', by_name=actor)
+    except Exception as e:
+        print(f"サイレントBANエラー(admin): {e}")
+        return json_resp({"success": False, "error": "サイレントBANに失敗しました。"}, 500)
+    if not ok:
+        return json_resp({"success": False, "error": msg}, code)
+    print(f"[ダッシュボードサイレントBAN] by={role}:{actor} type={target_type} id={target_id} days={days}")
+    return json_resp({"success": True, "days": days})
+
+
+@app.post('/api/admin/shadow_release')
+async def api_admin_shadow_release(request: Request):
+    """開発部がかけたサイレントBANを、管理者が解除する(1回の操作でかかった分をまとめて解除)。
+    body: {group: 画面に出ている識別子}"""
+    if not can_moderate_from_dashboard(request):
+        return json_resp({"success": False, "error": "権限がありません。"}, 403)
+    body = await get_json_silent(request) or {}
+    group = str(body.get('group') or '')
+    if not group.startswith('dash|') or len(group) > 200:
+        return json_resp({"success": False, "error": "対象が不正です。"}, 400)
+    reasons = [group, f'cascade:{group}']
+    rows = await execute_query(
+        "SELECT banned_at, expires_at FROM shadow_bans WHERE reason IN (?, ?)", reasons) or []
+    if not rows:
+        return json_resp({"success": False, "error": "既に解除されたか、期限が切れています。"}, 404)
+    first = min(r.get('banned_at') or '' for r in rows)
+    last = max(r.get('expires_at') or '' for r in rows)
+    await execute_query("DELETE FROM shadow_bans WHERE reason IN (?, ?)", reasons)
+    # BAN中に別のcookieなどが自動で紐づいた分('linked')も、同じ期限のものは一緒に解除する
+    if last:
+        await execute_query(
+            "DELETE FROM shadow_bans WHERE reason = 'linked' AND expires_at = ? AND banned_at >= ?", [last, first])
+    _SHADOW_CACHE.clear()
+    print(f"[サイレントBAN解除] by={_actor(request)} group={group}")
+    return json_resp({"success": True})
+
+
+@app.post('/api/admin/hide')
+async def api_admin_hide(request: Request):
+    """レスを非表示にする(完全削除ではなく、管理者があとで復元・完全削除を選べる)。開発部も可。
+    body: {reply_id}"""
+    if not can_access_dashboard(request):
+        return json_resp({"success": False, "error": "権限がありません。"}, 403)
+    body = await get_json_silent(request) or {}
+    try:
+        reply_id = int(body.get('reply_id'))
+    except (TypeError, ValueError):
+        return json_resp({"success": False, "error": "対象が不正です。"}, 400)
+    try:
+        ok, msg, code = await _hide_reply(reply_id, _actor(request))
+    except Exception as e:
+        print(f"レス非表示エラー: {e}")
+        return json_resp({"success": False, "error": "非表示に失敗しました。"}, 500)
+    if not ok:
+        return json_resp({"success": False, "error": msg}, code)
+    print(f"[ダッシュボード非表示] by={_actor(request)} reply={reply_id}")
+    return json_resp({"success": True})
+
+
+@app.post('/api/admin/restore')
+async def api_admin_restore(request: Request):
+    """非表示にしたレスを元に戻す(管理者のみ)。body: {reply_id}"""
+    if not can_moderate_from_dashboard(request):
+        return json_resp({"success": False, "error": "権限がありません。"}, 403)
+    body = await get_json_silent(request) or {}
+    try:
+        reply_id = int(body.get('reply_id'))
+    except (TypeError, ValueError):
+        return json_resp({"success": False, "error": "対象が不正です。"}, 400)
+    try:
+        ok, msg, code = await _restore_reply(reply_id)
+    except Exception as e:
+        print(f"レス復元エラー: {e}")
+        return json_resp({"success": False, "error": "復元に失敗しました。"}, 500)
+    if not ok:
+        return json_resp({"success": False, "error": msg}, code)
+    print(f"[ダッシュボード復元] by={_actor(request)} reply={reply_id}")
+    return json_resp({"success": True})
+
+
+PROPOSAL_ACTIONS = {'ban': 'BAN', 'delete': '削除', 'shadow': 'サイレントBAN'}
+
+
+@app.post('/api/admin/proposals')
+async def api_admin_proposal_create(request: Request):
+    """開発部から管理者への推薦。実行はしない(管理者が承認したときに初めて実行される)。
+    body: {action: 'ban'|'delete'|'shadow', target_type, target_id, days?, note?, report_id?}"""
+    if not can_access_dashboard(request):
+        return json_resp({"success": False, "error": "権限がありません。"}, 403)
+    body = await get_json_silent(request) or {}
+    action = (body.get('action') or '').strip()
+    target_type = (body.get('target_type') or '').strip()
+    target_id = str(body.get('target_id') or '').strip()
+    note = (body.get('note') or '').strip()[:300]
+    days = None
+    if action not in PROPOSAL_ACTIONS or target_type not in _MOD_TYPES or not target_id:
+        return json_resp({"success": False, "error": "推薦内容が不正です。"}, 400)
+    if action == 'delete' and target_type not in ('reply', 'thread'):
+        return json_resp({"success": False, "error": "削除を推薦できるのはレスとスレッドだけです。"}, 400)
+    if action == 'shadow':
+        try:
+            days = int(body.get('days') or 0)
+        except (TypeError, ValueError):
+            days = 0
+        if days not in SHADOW_DAYS_CHOICES:
+            return json_resp({"success": False, "error": "期間が不正です。"}, 400)
+    try:
+        report_id = int(body.get('report_id')) if body.get('report_id') else None
+    except (TypeError, ValueError):
+        report_id = None
+    try:
+        dup = await execute_query(
+            "SELECT id FROM mod_proposals WHERE status = 'pending' AND action = ? AND target_type = ? "
+            "AND target_id = ? LIMIT 1", [action, target_type, target_id])
+        if dup:
+            return json_resp({"success": True, "already": True})
+        await execute_query(
+            "INSERT INTO mod_proposals (action, target_type, target_id, days, note, report_id, proposed_by) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [action, target_type, target_id, days, note, report_id, _actor(request)])
+    except Exception as e:
+        print(f"推薦登録エラー: {e}")
+        return json_resp({"success": False, "error": "推薦の送信に失敗しました。"}, 500)
+    return json_resp({"success": True})
+
+
+@app.post('/api/admin/proposals/{proposal_id}/decide')
+async def api_admin_proposal_decide(request: Request, proposal_id: int):
+    """推薦への最終判断(管理者のみ)。approve=サーバー側で実行 / reject=却下。
+    body: {decision: 'approve'|'reject', note?}"""
+    if not can_moderate_from_dashboard(request):
+        return json_resp({"success": False, "error": "権限がありません。"}, 403)
+    body = await get_json_silent(request) or {}
+    decision = (body.get('decision') or '').strip()
+    note = (body.get('note') or '').strip()[:300]
+    if decision not in ('approve', 'reject'):
+        return json_resp({"success": False, "error": "不正な判断です。"}, 400)
+    rows = await execute_query("SELECT * FROM mod_proposals WHERE id = ?", [proposal_id])
+    if not rows:
+        return json_resp({"success": False, "error": "推薦が見つかりません。"}, 404)
+    p = rows[0]
+    if p.get('status') != 'pending':
+        return json_resp({"success": False, "error": "この推薦は既に判断済みです。"}, 409)
+
+    if decision == 'approve':
+        # 先に「判断済み」にして取り合う(二重クリック・複数の管理者による二重実行を防ぐ)。失敗したら未判断に戻す。
+        # 一時的な合言葉を decided_by に書き込み、読み戻して自分の書き込みが残っていたときだけ実行する。
+        token = secrets.token_hex(8)
+        await execute_query(
+            "UPDATE mod_proposals SET status = 'approved', decided_by = ?, decided_at = datetime('now'), "
+            "decision_note = ? WHERE id = ? AND status = 'pending'", [token, note, proposal_id])
+        mine = await execute_query("SELECT decided_by FROM mod_proposals WHERE id = ?", [proposal_id])
+        if not mine or mine[0].get('decided_by') != token:
+            return json_resp({"success": False, "error": "この推薦は既に判断済みです。"}, 409)
+        try:
+            ok, msg, code = await _run_mod_action(p['action'], p['target_type'], p['target_id'], p.get('days'))
+        except Exception as e:
+            print(f"推薦の実行エラー(id={proposal_id}): {e}")
+            ok, msg, code = False, "実行に失敗しました。", 500
+        if not ok:
+            await execute_query(
+                "UPDATE mod_proposals SET status = 'pending', decided_by = NULL, decided_at = NULL, "
+                "decision_note = NULL WHERE id = ?", [proposal_id])
+            return json_resp({"success": False, "error": msg}, code)
+        await execute_query("UPDATE mod_proposals SET decided_by = ? WHERE id = ?", [_actor(request), proposal_id])
+        await _resolve_report(p.get('report_id'), request.session.get('member_id'))
+        print(f"[推薦を承認] by={_actor(request)} id={proposal_id} {p['action']} {p['target_type']}={p['target_id']}")
+    else:
+        await execute_query(
+            "UPDATE mod_proposals SET status = 'rejected', decided_by = ?, decided_at = datetime('now'), "
+            "decision_note = ? WHERE id = ? AND status = 'pending'", [_actor(request), note, proposal_id])
+    return json_resp({"success": True, "decision": decision})
+
+
 @app.post('/api/admin/reports/{report_id}/status')
 async def api_admin_report_status(request: Request, report_id: int):
-    if not can_manage_board(request):
+    # 通報の対応(対応済み/却下/未対応に戻す)は開発部も可能
+    if not can_access_dashboard(request):
         return json_resp({"success": False, "error": "権限がありません。"}, 403)
 
     body = await get_json_silent(request) or {}
