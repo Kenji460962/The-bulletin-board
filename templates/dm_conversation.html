@@ -123,6 +123,35 @@
         padding: 16px; text-align: center; font-size: 13px; color: var(--text-muted);
     }
 
+    /* ---- 返信 ---- */
+    .reply-bar {
+        max-width: 720px; margin: 0 auto 8px; display: none;
+        align-items: center; gap: 8px; padding: 8px 12px;
+        background: var(--bg-color); border: 1px solid var(--border-color);
+        border-radius: 8px; font-size: 12.5px; color: var(--text-muted);
+    }
+    .reply-bar.show { display: flex; }
+    .reply-bar .reply-label { flex: none; color: var(--accent-color); font-weight: 700; }
+    .reply-bar .reply-preview { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .reply-bar .reply-cancel {
+        background: none; border: 1px solid var(--border-color); color: var(--text-muted);
+        border-radius: 6px; padding: 2px 8px; font-size: 12px; cursor: pointer; flex: none;
+    }
+    .msg-reply-btn {
+        background: none; border: none; padding: 0 0 0 8px;
+        font-size: 12px; color: var(--text-muted); cursor: pointer; line-height: 1;
+    }
+    .msg-reply-btn:hover { color: var(--accent-color); }
+    .reply-context {
+        font-size: 11.5px; color: var(--text-muted); margin-bottom: 4px;
+        border-left: 2px solid var(--accent-color); padding-left: 6px;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%;
+        cursor: pointer;
+    }
+    .reply-context:hover { color: var(--text-main); }
+    .msg.mine .reply-context { border-left-color: rgba(255,255,255,0.55); color: rgba(255,255,255,0.8); }
+    .msg.highlight .bubble { outline: 2px solid var(--accent-color); outline-offset: 2px; }
+
     /* 通報モーダル */
     .modal-backdrop {
         display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6);
@@ -169,9 +198,10 @@
     {% if messages %}
         {% for m in messages %}
         <div class="msg {{ 'mine' if m.is_mine else 'theirs' }}" data-msg-id="{{ m.id }}">
+            {% if m.reply_to %}<div class="reply-context" data-target-id="{{ m.reply_to.id }}" title="{{ m.reply_to.sender_name }} さんのメッセージへ">{{ m.reply_to.sender_name }}: {{ m.reply_to.content }}</div>{% endif %}
             {% if m.image_url %}<a class="dm-img-link" href="{{ m.image_url }}" target="_blank" rel="noopener"><img class="dm-img" src="{{ m.image_url }}" alt="送信画像" loading="lazy" onload="scrollToBottom()"></a>{% endif %}
             {% if m.content %}<div class="bubble">{{ m.content | safe }}</div>{% endif %}
-            <div class="msg-time">{{ m.created_at }}{% if m.is_mine and m.content != '内容を送信取り消しされました。' %}<button type="button" class="dm-retract" data-msg-id="{{ m.id }}">取り消す</button>{% endif %}</div>
+            <div class="msg-time">{{ m.created_at }}{% if m.is_mine and m.content != '内容を送信取り消しされました。' %}<button type="button" class="dm-retract" data-msg-id="{{ m.id }}">取り消す</button>{% endif %}<button type="button" class="msg-reply-btn" data-msg-id="{{ m.id }}" aria-label="このメッセージに返信" title="このメッセージに返信">&#x21AA;&#xFE0E;</button></div>
         </div>
         {% endfor %}
     {% else %}
@@ -180,6 +210,11 @@
 </div>
 
 {% if can_send %}
+<div class="reply-bar" id="reply-bar">
+    <span class="reply-label">返信</span>
+    <span class="reply-preview" id="reply-preview"></span>
+    <button type="button" class="reply-cancel" id="reply-cancel">取消</button>
+</div>
 <div class="composer">
     <div class="dm-preview" id="dm-preview">
         <img id="dm-preview-img" alt="添付する画像">
@@ -218,6 +253,7 @@
 
 <script>
     const PARTNER_PUBLIC_ID = {{ partner.public_id | tojson }};
+    const PARTNER_USERNAME = {{ (partner.username or '相手') | tojson }};
     const messagesEl = document.getElementById('messages');
 
     function scrollToBottom() {
@@ -262,6 +298,9 @@
         const empty = messagesEl.querySelector('.empty-state');
         if (empty) empty.remove();
 
+        const replyContextHtml = msg.reply_to
+            ? `<div class="reply-context" data-target-id="${escapeHtml(msg.reply_to.id)}" title="${escapeHtml(msg.reply_to.sender_name)} さんのメッセージへ">${escapeHtml(msg.reply_to.sender_name)}: ${escapeHtml(msg.reply_to.content)}</div>`
+            : '';
         const div = document.createElement('div');
         div.className = 'msg ' + (msg.is_mine ? 'mine' : 'theirs');
         if (id != null) div.setAttribute('data-msg-id', String(id));
@@ -270,9 +309,10 @@
             : '';
         const textHtml = msg.content ? `<div class="bubble">${renderContent(msg.content)}</div>` : '';
         div.innerHTML = `
+            ${replyContextHtml}
             ${imgHtml}
             ${textHtml}
-            <div class="msg-time">${escapeHtml(msg.created_at || '')}${(msg.is_mine && id != null && msg.content !== RETRACTED_TEXT) ? `<button type="button" class="dm-retract" data-msg-id="${id}">取り消す</button>` : ''}</div>
+            <div class="msg-time">${escapeHtml(msg.created_at || '')}${(msg.is_mine && id != null && msg.content !== RETRACTED_TEXT) ? `<button type="button" class="dm-retract" data-msg-id="${id}">取り消す</button>` : ''}${id != null ? `<button type="button" class="msg-reply-btn" data-msg-id="${id}" aria-label="このメッセージに返信" title="このメッセージに返信">&#x21AA;&#xFE0E;</button>` : ''}</div>
         `;
         messagesEl.appendChild(div);
         scrollToBottom();
@@ -298,6 +338,19 @@
     }
 
     messagesEl.addEventListener('click', async (e) => {
+        // 返信ボタン
+        const replyBtn = e.target.closest('.msg-reply-btn');
+        if (replyBtn) {
+            const targetId = replyBtn.getAttribute('data-msg-id');
+            if (targetId) startReply(targetId);
+            return;
+        }
+        // 引用部分をタップ → 元のメッセージへスクロール
+        const quote = e.target.closest('.reply-context');
+        if (quote) {
+            jumpToMessage(quote.getAttribute('data-target-id'));
+            return;
+        }
         const btn = e.target.closest('.dm-retract');
         if (!btn) return;
         const id = btn.getAttribute('data-msg-id');
@@ -317,6 +370,53 @@
             btn.disabled = false;
         }
     });
+
+    // ---- 返信 ----
+    const replyBar = document.getElementById('reply-bar');
+    const replyPreview = document.getElementById('reply-preview');
+    const replyCancelBtn = document.getElementById('reply-cancel');
+    let replyingToId = null;
+
+    function messagePreviewText(msgEl) {
+        if (!msgEl) return '';
+        const bubble = msgEl.querySelector('.bubble');
+        if (bubble && bubble.textContent.trim()) return bubble.textContent.trim();
+        const img = msgEl.querySelector('.dm-img');
+        if (img) return '画像';
+        return '';
+    }
+
+    function messageSenderName(msgEl) {
+        if (!msgEl) return '不明';
+        if (msgEl.classList.contains('mine')) return '自分';
+        return PARTNER_USERNAME;
+    }
+
+    function startReply(msgId) {
+        const msgEl = messagesEl.querySelector(`.msg[data-msg-id="${msgId}"]`);
+        if (!msgEl) return;
+        replyingToId = String(msgId);
+        replyPreview.textContent = messageSenderName(msgEl) + ': ' + messagePreviewText(msgEl).slice(0, 40);
+        replyBar.classList.add('show');
+        input.focus();
+    }
+
+    function clearReply() {
+        replyingToId = null;
+        replyPreview.textContent = '';
+        replyBar.classList.remove('show');
+    }
+
+    function jumpToMessage(msgId) {
+        if (!msgId) return;
+        const target = messagesEl.querySelector(`.msg[data-msg-id="${msgId}"]`);
+        if (!target) return;
+        target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        target.classList.add('highlight');
+        setTimeout(() => target.classList.remove('highlight'), 1200);
+    }
+
+    replyCancelBtn.addEventListener('click', clearReply);
 
     // ---- 送信 ----
     const input = document.getElementById('dm-input');
@@ -378,6 +478,7 @@
             const fd = new FormData();
             fd.append('content', content);
             if (pendingFile) fd.append('image', pendingFile);
+            if (replyingToId) fd.append('reply_to_id', String(replyingToId));
             const res = await fetch(`/api/dm/${PARTNER_PUBLIC_ID}/send`, {
                 method: 'POST',
                 body: fd
@@ -386,6 +487,7 @@
             if (data.success) {
                 input.value = '';
                 clearPendingImage();
+                clearReply();
                 // 自分の送信分はここで即描画する。WebSocket/ポーリング経由で
                 // 同じメッセージが後から届いても、IDで重複排除されるので問題ない。
                 appendMessage(data.message);
