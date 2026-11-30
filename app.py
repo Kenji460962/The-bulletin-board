@@ -200,10 +200,7 @@ async def _redis_listener():
 
 
 async def _ensure_dm_image_schema():
-    """DMの画像添付用に dm_messages.image_key 列を起動時に用意する(冪等)。
-    image_key には R2 上のオブジェクトキー(例: dm/xxxx.webp)を入れる。
-    画像は公開URLではなく、会話の当事者だけが見られる /dm/image/{message_id} 経由で配信する。
-    """
+    """DM添付画像と返信機能に必要なカラムを起動時に用意する(冪等)。"""
     conn = await _get_db_conn()
     try:
         cur = await conn.execute("PRAGMA table_info(dm_messages)")
@@ -211,9 +208,12 @@ async def _ensure_dm_image_schema():
         await cur.close()
         if cols and 'image_key' not in cols:
             await conn.execute("ALTER TABLE dm_messages ADD COLUMN image_key TEXT")
-            await conn.commit()
+            cols.append('image_key')
+        if cols and 'reply_to_id' not in cols:
+            await conn.execute("ALTER TABLE dm_messages ADD COLUMN reply_to_id INTEGER")
+        await conn.commit()
     except Exception as e:
-        print(f"dm_messages.image_key 追加エラー: {e}")
+        print(f"dm_messagesスキーマ更新エラー: {e}")
 
 
 async def _ensure_ban_schema():
@@ -5499,6 +5499,17 @@ def _dm_attach_image(m: dict) -> dict:
     return m
 
 
+def _dm_reply_out(row: dict) -> dict | None:
+    """DM返信先の表示用情報。本文はプレーンテキストに戻して返す。"""
+    if not row or not row.get('reply_to_id') or row.get('reply_to_sender_id') is None:
+        return None
+    return {
+        'id': row['reply_to_id'],
+        'sender_name': row.get('reply_to_username') or '退会したユーザー',
+        'content': html.unescape(str(row.get('reply_to_content') or ''))[:80],
+    }
+
+
 _CACHE_CLEANUP_INTERVAL_SECONDS = 120  # 2分おきに掃除する(512MBでは1時間分の蓄積でも危険なため)
 _STALE_ENTRY_MAX_AGE_SECONDS = 3600    # どのクールダウンよりも十分長い猶予（1時間）を持たせて破棄する
 
@@ -5996,7 +6007,6 @@ async def dm_conversation(request: Request, public_id: str):
         return error_page("そのユーザーは見つかりませんでした。", 404)
     partner = partner_res[0]
 
-    messages = []
     (allowed, reason), conv_res = await asyncio.gather(
         can_dm(member_id, partner['id']),
         execute_query(
@@ -6006,20 +6016,25 @@ async def dm_conversation(request: Request, public_id: str):
         ),
     )
     conversation_id = conv_res[0]['id'] if conv_res else None
+    messages = []
 
     if conversation_id:
         raw = await execute_query(
-            "SELECT id, sender_id, content, created_at, read_at, image_key FROM dm_messages "
-            "WHERE conversation_id = ? ORDER BY id DESC LIMIT ?",
+            "SELECT m.id, m.sender_id, m.content, m.created_at, m.read_at, m.image_key, m.reply_to_id, "
+            "rm.content AS reply_to_content, rm.sender_id AS reply_to_sender_id, "
+            "ru.username AS reply_to_username "
+            "FROM dm_messages m "
+            "LEFT JOIN dm_messages rm ON rm.id = m.reply_to_id AND rm.conversation_id = m.conversation_id "
+            "LEFT JOIN users ru ON ru.id = rm.sender_id "
+            "WHERE m.conversation_id = ? ORDER BY m.id DESC LIMIT ?",
             [conversation_id, DM_HISTORY_LIMIT]
         ) or []
         messages = list(reversed(raw))
         for m in messages:
             m['is_mine'] = (m['sender_id'] == member_id)
             m['created_at'] = _to_jst_string(m.get('created_at'))
+            m['reply_to'] = _dm_reply_out(m)
             _dm_attach_image(m)
-            # contentは送信時点で既にhtml.escape済みのため、URLだけをリンク化する
-            # (WebSocket/ポーリング経由の表示と同じ挙動に揃える)
             if m.get('content'):
                 m['content'] = re.sub(
                     r'(https?://[^\s<>]+)',
@@ -6027,9 +6042,6 @@ async def dm_conversation(request: Request, public_id: str):
                     str(m['content'])
                 )
 
-        # 開いた時点で相手からの未読を既読にする。
-        # 表示するmessagesは既に組み立て済みなので、この既読UPDATEの完了を
-        # 待つ必要はなく、バックグラウンドで実行してレスポンスを速く返す。
         asyncio.create_task(execute_query(
             "UPDATE dm_messages SET read_at = datetime('now') "
             "WHERE conversation_id = ? AND sender_id != ? AND read_at IS NULL",
@@ -6063,17 +6075,29 @@ async def api_dm_send(request: Request, public_id: str):
     if err:
         return err
 
-    # 画像付き送信は multipart/form-data、テキストのみ(従来)は JSON の両方を受け付ける。
     upload = None
+    reply_raw = None
     if 'multipart/form-data' in (request.headers.get('content-type') or '').lower():
         form = await request.form()
         content = (form.get('content') or '').strip()
         up = form.get('image')
         if up is not None and getattr(up, 'filename', ''):
             upload = up
+        reply_raw = form.get('reply_to_id')
     else:
-        body = await get_json_silent(request)
-        content = (body.get('content') or '').strip() if body else ''
+        body = await get_json_silent(request) or {}
+        content = (body.get('content') or '').strip()
+        reply_raw = body.get('reply_to_id')
+
+    reply_to_id = None
+    if reply_raw not in (None, ''):
+        try:
+            reply_to_id = int(reply_raw)
+            if reply_to_id <= 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            return json_resp({"success": False, "error": "返信先の指定が正しくありません。"}, 400)
+
     if not content and upload is None:
         return json_resp({"success": False, "error": "本文が空です。"}, 400)
     if len(content) > DM_MAX_LENGTH:
@@ -6082,10 +6106,20 @@ async def api_dm_send(request: Request, public_id: str):
     target_id = await _user_id_by_public_id(public_id)
     if not target_id:
         return json_resp({"success": False, "error": "ユーザーが見つかりません。"}, 404)
-
     allowed, reason = await can_dm(member_id, target_id)
     if not allowed:
         return json_resp({"success": False, "error": reason}, 403)
+
+    conversation_id = await _get_or_create_conversation(member_id, target_id)
+    if not conversation_id:
+        return json_resp({"success": False, "error": "会話の作成に失敗しました。"}, 500)
+    if reply_to_id is not None:
+        target_message = await execute_query(
+            "SELECT id FROM dm_messages WHERE id = ? AND conversation_id = ?",
+            [reply_to_id, conversation_id]
+        )
+        if not target_message:
+            return json_resp({"success": False, "error": "返信先メッセージが見つかりません。"}, 400)
 
     now = time.time()
     last = LAST_DM_TIMES.get(member_id)
@@ -6093,10 +6127,7 @@ async def api_dm_send(request: Request, public_id: str):
         return json_resp({"success": False, "error": "送信が速すぎます。少し待ってください。"}, 429)
     LAST_DM_TIMES[member_id] = now
 
-    # 本文はここでエスケープして保存し、表示側では自動エスケープを切って
-    # リンク化だけ行う（掲示板本体のレスと同じ方針）。
     safe_content = html.escape(content)
-
     image_key = None
     if upload is not None:
         image_key, img_err = await _dm_store_image(upload)
@@ -6104,48 +6135,49 @@ async def api_dm_send(request: Request, public_id: str):
             return json_resp({"success": False, "error": img_err}, 400)
 
     try:
-        conversation_id = await _get_or_create_conversation(member_id, target_id)
-        if not conversation_id:
-            return json_resp({"success": False, "error": "会話の作成に失敗しました。"}, 500)
-
         await execute_query(
-            "INSERT INTO dm_messages (conversation_id, sender_id, content, image_key) VALUES (?, ?, ?, ?)",
-            [conversation_id, member_id, safe_content, image_key]
+            "INSERT INTO dm_messages (conversation_id, sender_id, content, image_key, reply_to_id) "
+            "VALUES (?, ?, ?, ?, ?)",
+            [conversation_id, member_id, safe_content, image_key, reply_to_id]
         )
         await execute_query(
             "UPDATE dm_conversations SET last_message_at = datetime('now') WHERE id = ?",
             [conversation_id]
         )
         res = await execute_query(
-            "SELECT id, sender_id, content, created_at, image_key FROM dm_messages "
-            "WHERE conversation_id = ? ORDER BY id DESC LIMIT 1",
+            "SELECT m.id, m.sender_id, m.content, m.created_at, m.image_key, m.reply_to_id, "
+            "rm.content AS reply_to_content, rm.sender_id AS reply_to_sender_id, "
+            "ru.username AS reply_to_username "
+            "FROM dm_messages m "
+            "LEFT JOIN dm_messages rm ON rm.id = m.reply_to_id AND rm.conversation_id = m.conversation_id "
+            "LEFT JOIN users ru ON ru.id = rm.sender_id "
+            "WHERE m.conversation_id = ? ORDER BY m.id DESC LIMIT 1",
             [conversation_id]
         )
-        new_message = _dm_attach_image(res[0]) if res else None
+        if not res:
+            return json_resp({"success": False, "error": "送信に失敗しました。"}, 500)
+        new_message = dict(res[0])
+        new_message['reply_to'] = _dm_reply_out(new_message)
+        _dm_attach_image(new_message)
     except Exception as e:
         print(f"DM送信エラー: {e}")
         return json_resp({"success": False, "error": "送信に失敗しました。"}, 500)
 
-    if new_message:
-        new_message['created_at'] = _to_jst_string(new_message.get('created_at'))
-
-        sender_public_id = await get_member_public_id(request)
-        # 受信側へプッシュ（相手がどのページを開いていてもバッジを更新できる）
-        await dm_manager.send_to_user(target_id, {
-            "type": "dm_new",
-            "conversation_id": conversation_id,
-            "from_public_id": sender_public_id,
-            "from_username": request.session.get('member_username'),
-            "message": {**new_message, "is_mine": False},
-        })
-        # 送信者の他タブにも反映
-        await dm_manager.send_to_user(member_id, {
-            "type": "dm_sent",
-            "conversation_id": conversation_id,
-            "to_public_id": public_id,
-            "message": {**new_message, "is_mine": True},
-        })
-
+    new_message['created_at'] = _to_jst_string(new_message.get('created_at'))
+    sender_public_id = await get_member_public_id(request)
+    await dm_manager.send_to_user(target_id, {
+        "type": "dm_new",
+        "conversation_id": conversation_id,
+        "from_public_id": sender_public_id,
+        "from_username": request.session.get('member_username'),
+        "message": {**new_message, "is_mine": False},
+    })
+    await dm_manager.send_to_user(member_id, {
+        "type": "dm_sent",
+        "conversation_id": conversation_id,
+        "to_public_id": public_id,
+        "message": {**new_message, "is_mine": True},
+    })
     return json_resp({"success": True, "message": {**new_message, "is_mine": True}})
 
 
@@ -6222,8 +6254,13 @@ async def api_dm_poll(request: Request, public_id: str):
 
     try:
         rows = await execute_query(
-            "SELECT id, sender_id, content, created_at, image_key FROM dm_messages "
-            "WHERE conversation_id = ? AND id > ? ORDER BY id ASC LIMIT 50",
+            "SELECT m.id, m.sender_id, m.content, m.created_at, m.image_key, m.reply_to_id, "
+            "rm.content AS reply_to_content, rm.sender_id AS reply_to_sender_id, "
+            "ru.username AS reply_to_username "
+            "FROM dm_messages m "
+            "LEFT JOIN dm_messages rm ON rm.id = m.reply_to_id AND rm.conversation_id = m.conversation_id "
+            "LEFT JOIN users ru ON ru.id = rm.sender_id "
+            "WHERE m.conversation_id = ? AND m.id > ? ORDER BY m.id ASC LIMIT 50",
             [conversation_id, after_id]
         ) or []
 
@@ -6249,6 +6286,7 @@ async def api_dm_poll(request: Request, public_id: str):
                 "image_url": f"/dm/image/{r['id']}" if r.get('image_key') else None,
                 "created_at": _to_jst_string(r.get('created_at')),
                 "is_mine": r['sender_id'] == member_id,
+                "reply_to": _dm_reply_out(r),
             })
         retracted = await execute_query(
             "SELECT id FROM dm_messages WHERE conversation_id = ? AND content = ? "
@@ -6792,9 +6830,13 @@ LAST_GROUP_TIMES: dict[int, float] = {}
 LAST_GROUP_CREATE_TIMES: dict[int, float] = {}
 
 _GROUP_MSG_SELECT = (
-    "SELECT gm.id, gm.sender_id, gm.content, gm.image_key, gm.created_at, "
-    "       u.username, u.public_id, u.icon_path "
+    "SELECT gm.id, gm.sender_id, gm.content, gm.image_key, gm.created_at, gm.reply_to_id, "
+    "       u.username, u.public_id, u.icon_path, "
+    "       rm.content AS reply_to_content, rm.sender_id AS reply_to_sender_id, "
+    "       ru.username AS reply_to_username "
     "FROM group_messages gm LEFT JOIN users u ON u.id = gm.sender_id "
+    "LEFT JOIN group_messages rm ON rm.id = gm.reply_to_id AND rm.group_id = gm.group_id "
+    "LEFT JOIN users ru ON ru.id = rm.sender_id "
 )
 _URL_LINK_RE = re.compile(r'(https?://[^\s<>]+)')
 
@@ -6836,6 +6878,11 @@ async def _ensure_group_schema():
                     created_at TEXT NOT NULL DEFAULT (datetime('now'))
                 )
             """)
+            cur = await conn.execute("PRAGMA table_info(group_messages)")
+            group_message_cols = [r[1] for r in await cur.fetchall()]
+            await cur.close()
+            if group_message_cols and 'reply_to_id' not in group_message_cols:
+                await conn.execute("ALTER TABLE group_messages ADD COLUMN reply_to_id INTEGER")
             await conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_group_messages_group ON group_messages(group_id, id)"
             )
@@ -6913,6 +6960,13 @@ def _group_msg_out(row: dict, member_id: int, linkify: bool = False) -> dict:
         content = _URL_LINK_RE.sub(
             r'<a href="\1" target="_blank" rel="noopener noreferrer nofollow">\1</a>', content
         )
+    reply_to = None
+    if row.get('reply_to_id') and row.get('reply_to_sender_id') is not None:
+        reply_to = {
+            'id': row['reply_to_id'],
+            'sender_name': row.get('reply_to_username') or '退会したユーザー',
+            'content': html.unescape(str(row.get('reply_to_content') or ''))[:80],
+        }
     return {
         'id': row['id'],
         'content': content,
@@ -6922,6 +6976,7 @@ def _group_msg_out(row: dict, member_id: int, linkify: bool = False) -> dict:
         'sender_name': row.get('username') or '退会したユーザー',
         'sender_public_id': row.get('public_id'),
         'sender_icon': row.get('icon_path'),
+        'reply_to': reply_to,
     }
 
 
@@ -7033,13 +7088,14 @@ async def _group_add_members_tx(group_id: int, user_ids: list[int]) -> bool:
             return False
 
 
-async def _group_insert_message(group_id: int, sender_id: int, content: str, image_key):
+async def _group_insert_message(group_id: int, sender_id: int, content: str, image_key, reply_to_id=None):
     conn = await _get_db_conn()
     async with _db_lock:
         try:
             cur = await conn.execute(
-                "INSERT INTO group_messages (group_id, sender_id, content, image_key) VALUES (?, ?, ?, ?)",
-                [group_id, sender_id, content, image_key]
+                "INSERT INTO group_messages (group_id, sender_id, content, image_key, reply_to_id) "
+                "VALUES (?, ?, ?, ?, ?)",
+                [group_id, sender_id, content, image_key, reply_to_id]
             )
             mid = cur.lastrowid
             await cur.close()
@@ -7265,19 +7321,40 @@ async def api_group_send(request: Request, group_id: int):
         return json_resp({"success": False, "error": "このグループには参加していません。"}, 403)
 
     upload = None
+    reply_raw = None
     if 'multipart/form-data' in (request.headers.get('content-type') or '').lower():
         form = await request.form()
         content = (form.get('content') or '').strip()
         up = form.get('image')
         if up is not None and getattr(up, 'filename', ''):
             upload = up
+        reply_raw = form.get('reply_to_id')
     else:
-        body = await get_json_silent(request)
-        content = (body.get('content') or '').strip() if body else ''
+        body = await get_json_silent(request) or {}
+        content = (body.get('content') or '').strip()
+        reply_raw = body.get('reply_to_id')
+
+    reply_to_id = None
+    if reply_raw not in (None, ''):
+        try:
+            reply_to_id = int(reply_raw)
+            if reply_to_id <= 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            return json_resp({"success": False, "error": "返信先の指定が正しくありません。"}, 400)
+
     if not content and upload is None:
         return json_resp({"success": False, "error": "本文が空です。"}, 400)
     if len(content) > GROUP_MAX_LENGTH:
         return json_resp({"success": False, "error": f"本文は{GROUP_MAX_LENGTH}文字以内にしてください。"}, 400)
+
+    if reply_to_id is not None:
+        target_message = await execute_query(
+            "SELECT id FROM group_messages WHERE id = ? AND group_id = ? AND id > ?",
+            [reply_to_id, group_id, membership['join_after_id']]
+        )
+        if not target_message:
+            return json_resp({"success": False, "error": "返信先メッセージが見つかりません。"}, 400)
 
     now = time.time()
     last = LAST_GROUP_TIMES.get(member_id)
@@ -7288,11 +7365,11 @@ async def api_group_send(request: Request, group_id: int):
     safe_content = html.escape(content)
     image_key = None
     if upload is not None:
-        image_key, img_err = await _dm_store_image(upload)   # DMと同じ検証・軽量化・R2保存
+        image_key, img_err = await _dm_store_image(upload)
         if img_err:
             return json_resp({"success": False, "error": img_err}, 400)
 
-    mid = await _group_insert_message(group_id, member_id, safe_content, image_key)
+    mid = await _group_insert_message(group_id, member_id, safe_content, image_key, reply_to_id)
     if not mid:
         await _delete_r2_key(image_key)
         return json_resp({"success": False, "error": "送信に失敗しました。"}, 500)
@@ -7305,7 +7382,6 @@ async def api_group_send(request: Request, group_id: int):
     member_ids = [r['user_id'] for r in (await execute_query(
         "SELECT user_id FROM group_members WHERE group_id = ?", [group_id]
     ) or [])]
-    # 全参加者(送信者の他タブ含む)へ配信。自分かどうかは受信側が sender_public_id で判定する
     await _group_broadcast(member_ids, {
         "type": "group_new",
         "group_id": group_id,
