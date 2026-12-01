@@ -7707,6 +7707,122 @@ async def _describe_target(tt, tid):
     return label, url, excerpt
 
 
+async def _build_ban_lists():
+    """管理ダッシュボード用: 有効なサイレントBAN全件と、BAN全件(会員・cookie・端末・fp・IP)の一覧を作る。
+    戻り値: (shadow_all, ban_all)。どちらも表示用の辞書のリスト。"""
+    async def _q(sql, params=None):
+        try:
+            return await execute_query(sql, params or []) or []
+        except Exception as e:
+            print(f"BAN一覧の取得エラー: {e}")
+            return []
+
+    now_iso = datetime.utcnow().isoformat()
+    shadow_rows = await _q(
+        "SELECT shadow_key, reason, banned_at, expires_at FROM shadow_bans "
+        "WHERE expires_at IS NULL OR expires_at > ? ORDER BY banned_at DESC LIMIT 300", [now_iso])
+    member_rows = await _q(
+        "SELECT public_id, reason, banned_at FROM banned_members ORDER BY banned_at DESC LIMIT 200")
+    token_rows = await _q(
+        "SELECT token, reason, banned_at FROM banned_tokens ORDER BY banned_at DESC LIMIT 200")
+    device_rows = await _q(
+        "SELECT ip_key, device_hash, reason, banned_at FROM banned_devices ORDER BY banned_at DESC LIMIT 200")
+    fp_rows = await _q(
+        "SELECT fp, reason, banned_at FROM banned_fps ORDER BY banned_at DESC LIMIT 200")
+    ip_rows = await _q("SELECT ip_address FROM banned_ips LIMIT 100")
+
+    # 識別子 -> 名前の引き当て(まとめて取得して往復を減らす)
+    tokens, pids = [], []
+    for r in shadow_rows:
+        k = r.get('shadow_key') or ''
+        if k[:1] in ('t', 'd'):
+            tokens.append(k[2:])
+        elif k[:1] == 'm':
+            pids.append(k[2:])
+    tokens += [r['token'] for r in token_rows if r.get('token')]
+    pids += [r['public_id'] for r in member_rows if r.get('public_id')]
+    tokens = list(dict.fromkeys(t for t in tokens if t))
+    pids = list(dict.fromkeys(p for p in pids if p))
+
+    posters, names = {}, {}
+    for i in range(0, len(tokens), 90):
+        chunk = tokens[i:i + 90]
+        ph = ",".join("?" * len(chunk))
+        rows = await _q(
+            f"SELECT visitor_token AS tk, author, COUNT(*) AS c, MAX(id) AS last_id FROM replies "
+            f"WHERE visitor_token IN ({ph}) GROUP BY visitor_token", chunk)
+        for r in rows:
+            posters[r['tk']] = r
+    for i in range(0, len(pids), 90):
+        chunk = pids[i:i + 90]
+        ph = ",".join("?" * len(chunk))
+        rows = await _q(f"SELECT public_id, username FROM users WHERE public_id IN ({ph})", chunk)
+        for r in rows:
+            names[r['public_id']] = r.get('username')
+
+    def _short(v):
+        v = v or ''
+        return v if len(v) <= 12 else v[:8] + '…'
+
+    def _poster_label(tk):
+        p = posters.get(tk)
+        if not p:
+            return '書き込み履歴なし', None
+        return f"{p.get('author') or '名無しさん'}（書き込み{p.get('c')}件）", None
+
+    def _member_label(pid):
+        nm = names.get(pid)
+        return (nm, f"/profile/{pid}") if nm else ('(アカウント削除済み・不明)', None)
+
+    shadow_all = []
+    for r in shadow_rows:
+        k = r.get('shadow_key') or ''
+        kind = {'t': 'cookie', 'd': '端末', 'm': '会員'}.get(k[:1], '?')
+        val = k[2:]
+        if k[:1] == 'm':
+            who, url = _member_label(val)
+            ident = val
+        else:
+            who, url = _poster_label(val)
+            ident = _short(val)
+        reason = r.get('reason') or ''
+        shadow_all.append({
+            'kind': kind, 'ident': ident, 'who': who, 'url': url, 'key': k,
+            'reason': reason, 'cascade': reason.startswith('cascade:'),
+            'banned_at': _to_jst_string(r.get('banned_at')),
+            'expires_at': _to_jst_string(r.get('expires_at')) if r.get('expires_at') else '無期限',
+        })
+
+    ban_all = []
+    for r in member_rows:
+        who, url = _member_label(r['public_id'])
+        ban_all.append({'kind': '会員', 'ident': r['public_id'], 'who': who, 'url': url,
+                        'rk': 'member', 'k1': r['public_id'], 'k2': '',
+                        'reason': r.get('reason') or '', '_ts': r.get('banned_at') or ''})
+    for r in token_rows:
+        who, url = _poster_label(r['token'])
+        ban_all.append({'kind': 'cookie', 'ident': _short(r['token']), 'who': who, 'url': url,
+                        'rk': 'token', 'k1': r['token'], 'k2': '',
+                        'reason': r.get('reason') or '', '_ts': r.get('banned_at') or ''})
+    for r in device_rows:
+        ban_all.append({'kind': 'IP+端末', 'ident': f"{r.get('ip_key')} / {_short(r.get('device_hash'))}",
+                        'who': '', 'url': None,
+                        'rk': 'device', 'k1': r.get('ip_key') or '', 'k2': r.get('device_hash') or '',
+                        'reason': r.get('reason') or '', '_ts': r.get('banned_at') or ''})
+    for r in fp_rows:
+        ban_all.append({'kind': '端末特徴(fp)', 'ident': _short(r['fp']), 'who': '', 'url': None,
+                        'rk': 'fp', 'k1': r['fp'], 'k2': '',
+                        'reason': r.get('reason') or '', '_ts': r.get('banned_at') or ''})
+    ban_all.sort(key=lambda x: x['_ts'], reverse=True)
+    for b in ban_all:
+        b['banned_at'] = _to_jst_string(b.pop('_ts'))
+    for r in ip_rows:   # 古いIP単独BANは日時を持たないので末尾にまとめる
+        ban_all.append({'kind': 'IP', 'ident': r['ip_address'], 'who': '', 'url': None,
+                        'rk': 'ip', 'k1': r['ip_address'], 'k2': '',
+                        'reason': '', 'banned_at': ''})
+    return shadow_all, ban_all
+
+
 @app.get('/admin')
 async def admin_dashboard(request: Request):
     if not can_access_dashboard(request):
@@ -7867,6 +7983,14 @@ async def admin_dashboard(request: Request):
             print(f"開発部のサイレントBAN一覧の取得エラー: {e}")
             dev_shadows = []
 
+    # 有効なサイレントBAN全件と、BAN全件の一覧(管理者のみ)
+    shadow_all, ban_all = [], []
+    if can_moderate_from_dashboard(request):
+        try:
+            shadow_all, ban_all = await _build_ban_lists()
+        except Exception as e:
+            print(f"BAN一覧の作成エラー: {e}")
+
     # 非表示中のレス一覧(管理者のみ。原文を見て、復元か完全削除かを判断する)
     hidden_list = []
     if can_moderate_from_dashboard(request):
@@ -7938,6 +8062,8 @@ async def admin_dashboard(request: Request):
         'proposal_pending': proposal_pending,
         'hidden_list': hidden_list,
         'dev_shadows': dev_shadows,
+        'shadow_all': shadow_all,
+        'ban_all': ban_all,
         'dev_shadow_days': DEV_SHADOW_DAYS,
         'trend': trend,
         'summary': summary,
@@ -8237,6 +8363,56 @@ async def api_admin_shadow_release(request: Request):
             "DELETE FROM shadow_bans WHERE reason = 'linked' AND expires_at = ? AND banned_at >= ?", [last, first])
     _SHADOW_CACHE.clear()
     print(f"[サイレントBAN解除] by={_actor(request)} group={group}")
+    return json_resp({"success": True})
+
+
+@app.post('/api/admin/shadow_release_key')
+async def api_admin_shadow_release_key(request: Request):
+    """サイレントBANを1件(識別子単位)解除する。body: {key: 't:...' | 'd:...' | 'm:...'}"""
+    if not can_moderate_from_dashboard(request):
+        return json_resp({"success": False, "error": "権限がありません。"}, 403)
+    body = await get_json_silent(request) or {}
+    key = str(body.get('key') or '')
+    if key[:2] not in ('t:', 'd:', 'm:') or len(key) > 200:
+        return json_resp({"success": False, "error": "対象が不正です。"}, 400)
+    if not await execute_query("SELECT 1 FROM shadow_bans WHERE shadow_key = ?", [key]):
+        return json_resp({"success": False, "error": "既に解除されたか、期限が切れています。"}, 404)
+    await execute_query("DELETE FROM shadow_bans WHERE shadow_key = ?", [key])
+    _SHADOW_CACHE.clear()
+    print(f"[サイレントBAN個別解除] by={_actor(request)} key={key[:12]}")
+    return json_resp({"success": True})
+
+
+_BAN_RELEASE_SQL = {
+    'member': ("banned_members", "public_id = ?", 1),
+    'token':  ("banned_tokens", "token = ?", 1),
+    'fp':     ("banned_fps", "fp = ?", 1),
+    'ip':     ("banned_ips", "ip_address = ?", 1),
+    'device': ("banned_devices", "ip_key = ? AND device_hash = ?", 2),
+}
+
+
+@app.post('/api/admin/ban_release')
+async def api_admin_ban_release(request: Request):
+    """BANを1件(識別子単位)解除する。body: {kind: member|token|fp|ip|device, k1, k2}
+    会員の記録を消しても、削除済みアカウントは戻らない。"""
+    if not can_moderate_from_dashboard(request):
+        return json_resp({"success": False, "error": "権限がありません。"}, 403)
+    body = await get_json_silent(request) or {}
+    kind = str(body.get('kind') or '')
+    spec = _BAN_RELEASE_SQL.get(kind)
+    k1, k2 = str(body.get('k1') or ''), str(body.get('k2') or '')
+    if not spec or not k1 or len(k1) > 200 or len(k2) > 200 or (spec[2] == 2 and not k2):
+        return json_resp({"success": False, "error": "対象が不正です。"}, 400)
+    table, where, n = spec
+    params = [k1] if n == 1 else [k1, k2]
+    if not await execute_query(f"SELECT 1 FROM {table} WHERE {where}", params):
+        return json_resp({"success": False, "error": "既に解除されています。"}, 404)
+    await execute_query(f"DELETE FROM {table} WHERE {where}", params)
+    _BANNED_IP_CACHE.clear()
+    _BANNED_TOKEN_CACHE.clear()
+    _BANNED_VISITOR_CACHE.clear()
+    print(f"[BAN解除] by={_actor(request)} kind={kind} key={k1[:12]}")
     return json_resp({"success": True})
 
 
