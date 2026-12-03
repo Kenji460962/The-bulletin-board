@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>メッセージ | talk-ch</title>
 <script>
     (function() {
@@ -14,163 +14,1057 @@
     :root {
         --bg-color: #0f172a; --panel-bg: #1e293b; --border-color: #334155;
         --text-main: #f8fafc; --text-muted: #94a3b8;
-        --accent-color: #38bdf8; --danger-color: #f43f5e;
+        --accent-color: #38bdf8; --accent-hover: #0ea5e9; --danger-color: #f43f5e;
+        --hover-bg: rgba(127,127,127,0.12); --active-bg: rgba(56,189,248,0.16);
     }
     html[data-theme="light"] {
         --bg-color: #dfe0dc; --panel-bg: #eeece6; --border-color: #c7c5bd;
         --text-main: #0f172a; --text-muted: #64748b;
-        --accent-color: #0284c7; --danger-color: #e11d48;
+        --accent-color: #0284c7; --accent-hover: #0369a1; --danger-color: #e11d48;
+        --active-bg: rgba(2,132,199,0.14);
     }
     * { box-sizing: border-box; }
     html, body {
-        margin: 0; padding: 0; min-height: 100%;
+        margin: 0; padding: 0; height: 100%; overflow: hidden;
         background: var(--bg-color); color: var(--text-main);
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Kaku Gothic ProN", sans-serif;
     }
-    .header-area {
-        position: sticky; top: 0; z-index: 10;
+    button { font-family: inherit; }
+    .ico { width: 1.1em; height: 1.1em; flex: none; vertical-align: -0.2em; }
+    .ico.lg { width: 44px; height: 44px; }
+    .btn-ico { display: inline-flex; align-items: center; gap: 6px; justify-content: center; }
+    .btn-ico .ico { width: 15px; height: 15px; vertical-align: 0; }
+    #friends-chev { display: inline-flex; transition: transform .15s; }
+    #friends-toggle.collapsed #friends-chev { transform: rotate(-90deg); }
+    .app { display: flex; height: 100vh; height: 100dvh; }
+
+    /* ===== 左: 会話一覧 ===== */
+    .sidebar {
+        width: 300px; flex: none; display: flex; flex-direction: column;
+        background: var(--panel-bg); border-right: 1px solid var(--border-color); min-height: 0;
+    }
+    .sb-head { display: flex; align-items: center; gap: 4px; padding: 10px 10px 8px 12px; }
+    .sb-title { font-size: 16px; font-weight: 800; flex: 1; }
+    .icon-btn {
+        width: 34px; height: 34px; border-radius: 8px; border: none; background: none; flex: none;
+        color: var(--text-muted); cursor: pointer; display: flex; align-items: center; justify-content: center;
+        text-decoration: none;
+    }
+    .icon-btn:hover { background: var(--hover-bg); color: var(--text-main); }
+    .icon-btn svg { width: 19px; height: 19px; }
+    .composer .icon-btn svg { width: 21px; height: 21px; }
+    .sb-search { padding: 0 10px 8px; }
+    .sb-search input {
+        width: 100%; background: var(--bg-color); color: var(--text-main); border: none;
+        border-radius: 6px; padding: 8px 10px; font-size: 13px; font-family: inherit;
+    }
+    .sb-search input:focus { outline: 2px solid var(--accent-color); }
+    .sb-scroll { flex: 1; overflow-y: auto; padding-bottom: 12px; min-height: 0; }
+    .sb-label {
         display: flex; align-items: center; justify-content: space-between;
-        padding: 10px 16px;
-        background: var(--panel-bg); border-bottom: 1px solid var(--border-color);
+        font-size: 11.5px; font-weight: 700; color: var(--text-muted);
+        text-transform: uppercase; letter-spacing: 0.04em; padding: 12px 14px 4px;
     }
-    .header-title { font-size: 16px; font-weight: 700; }
-    .header-area a { color: var(--text-muted); text-decoration: none; font-size: 12px; }
-    .header-area a:hover { color: var(--accent-color); }
-
-    .container { max-width: 620px; margin: 0 auto; padding: 16px; }
-    .tabs { display: flex; gap: 6px; margin-bottom: 16px; }
-    .tabs a {
-        display: inline-flex; align-items: center; gap: 6px;
-        padding: 6px 14px; border-radius: 999px; font-size: 13px; text-decoration: none;
-        color: var(--text-muted); border: 1px solid var(--border-color);
+    .sb-label button { background: none; border: none; color: var(--text-muted); cursor: pointer; padding: 0 2px; }
+    .sb-label button:hover { color: var(--text-main); }
+    .sb-label.toggle { cursor: pointer; user-select: none; }
+    .conv {
+        display: flex; align-items: center; gap: 10px; margin: 1px 8px; padding: 7px 8px;
+        border-radius: 8px; cursor: pointer; color: inherit; text-decoration: none;
     }
-    .tabs a:hover { border-color: var(--accent-color); }
-    .tabs a.active { background: var(--panel-bg); color: var(--text-main); font-weight: 700; }
-    .tab-badge {
-        background: var(--danger-color); color: #fff; border-radius: 999px;
-        min-width: 18px; height: 18px; padding: 0 5px;
-        display: inline-flex; align-items: center; justify-content: center;
-        font-size: 10.5px; font-weight: 700;
-    }
-    .section-title {
-        font-size: 12px; font-weight: 700; color: var(--text-muted);
-        text-transform: uppercase; letter-spacing: 0.04em; margin: 0 0 10px;
-    }
-    .conv-list { display: flex; flex-direction: column; gap: 1px; margin-bottom: 28px; }
-    .conv-row {
-        display: flex; align-items: center; gap: 12px;
-        padding: 12px 14px; text-decoration: none; color: inherit;
-        background: var(--panel-bg); border: 1px solid var(--border-color);
-    }
-    .conv-row:first-child { border-radius: 8px 8px 0 0; }
-    .conv-row:last-child { border-radius: 0 0 8px 8px; }
-    .conv-row:only-child { border-radius: 8px; }
-    .conv-row:hover { border-color: var(--accent-color); }
-
+    .conv:hover { background: var(--hover-bg); }
+    .conv.active { background: var(--active-bg); }
     .avatar {
-        width: 42px; height: 42px; border-radius: 50%; flex: none; overflow: hidden;
+        width: 36px; height: 36px; border-radius: 50%; flex: none; overflow: hidden;
         display: flex; align-items: center; justify-content: center;
         background: var(--bg-color); border: 1px solid var(--border-color);
-        font-size: 16px; font-weight: 700; color: var(--text-muted);
+        font-size: 14px; font-weight: 700; color: var(--text-muted);
     }
     .avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
-
+    .avatar.group { border-radius: 12px; color: var(--accent-color); }
+    .avatar.group svg { width: 20px; height: 20px; }
     .conv-body { flex: 1; min-width: 0; }
-    .conv-name { font-weight: 700; font-size: 14px; overflow-wrap: anywhere; }
-    .conv-preview {
-        font-size: 12.5px; color: var(--text-muted); margin-top: 2px;
-        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    }
-    .conv-side { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; flex: none; }
+    .conv-name-row { display: flex; align-items: baseline; gap: 5px; }
+    .conv-name { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .conv.unread .conv-name { font-weight: 800; }
+    .conv-count { font-size: 11.5px; color: var(--text-muted); flex: none; }
+    .conv-preview { font-size: 12px; color: var(--text-muted); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .conv-side { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: none; }
     .conv-time { font-size: 10.5px; color: var(--text-muted); }
     .unread-badge {
         background: var(--danger-color); color: #fff; border-radius: 999px;
-        min-width: 20px; height: 20px; padding: 0 6px;
+        min-width: 18px; height: 18px; padding: 0 5px; font-size: 11px; font-weight: 700;
         display: flex; align-items: center; justify-content: center;
-        font-size: 11px; font-weight: 700;
     }
+    .sb-empty { font-size: 12.5px; color: var(--text-muted); padding: 14px 16px; line-height: 1.7; }
+    #friends-list.collapsed { display: none; }
 
-    .mutual-grid { display: flex; flex-wrap: wrap; gap: 8px; }
-    .mutual-chip {
-        display: flex; align-items: center; gap: 7px;
+    /* ===== 中央: 会話 ===== */
+    .main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg-color); position: relative; }
+    .main-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--text-muted); font-size: 14px; gap: 8px; text-align: center; padding: 24px; }
+    .main-empty .big { opacity: .6; }
+    .chat { flex: 1; display: none; min-height: 0; }
+    .chat.show { display: flex; }
+    .chat-col { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+
+    .chat-head {
+        display: flex; align-items: center; gap: 10px; padding: 8px 12px; min-height: 52px;
+        background: var(--panel-bg); border-bottom: 1px solid var(--border-color); flex: none;
+    }
+    .back-btn { display: none; }
+    .head-title { display: flex; align-items: center; gap: 9px; min-width: 0; color: inherit; text-decoration: none; }
+    .head-name { font-weight: 800; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .head-sub { font-size: 12px; color: var(--text-muted); flex: none; }
+    .head-spacer { flex: 1; }
+    .head-btn {
+        background: none; border: 1px solid var(--border-color); color: var(--text-muted);
+        border-radius: 6px; padding: 5px 11px; font-size: 12.5px; cursor: pointer; flex: none;
+    }
+    .head-btn:hover { color: var(--text-main); border-color: var(--text-muted); }
+    .head-btn.danger:hover { color: var(--danger-color); border-color: var(--danger-color); }
+
+    .messages { flex: 1; overflow-y: auto; padding: 14px 0 8px; min-height: 0; }
+    .day-sep {
+        display: flex; align-items: center; gap: 10px; margin: 14px 16px 6px;
+        font-size: 11.5px; color: var(--text-muted); font-weight: 600;
+    }
+    .day-sep::before, .day-sep::after { content: ""; flex: 1; height: 1px; background: var(--border-color); }
+    .msg { position: relative; display: flex; gap: 12px; padding: 2px 16px 2px 16px; margin-top: 12px; }
+    .msg.compact { margin-top: 0; }
+    .msg:hover { background: var(--hover-bg); }
+    .msg-avatar { width: 38px; flex: none; }
+    .msg-avatar .avatar { width: 38px; height: 38px; }
+    .msg-avatar a { text-decoration: none; }
+    .msg.compact .msg-avatar { display: flex; align-items: center; justify-content: center; }
+    .msg.compact .msg-avatar .avatar, .msg.compact .msg-head { display: none; }
+    .msg-hover-time { display: none; font-size: 10px; color: var(--text-muted); }
+    .msg.compact:hover .msg-hover-time { display: block; }
+    .msg-main { flex: 1; min-width: 0; }
+    .msg-head { display: flex; align-items: baseline; gap: 8px; }
+    .msg-name { font-weight: 700; font-size: 14.5px; color: var(--text-main); text-decoration: none; }
+    .msg.mine .msg-name { color: var(--accent-color); }
+    a.msg-name:hover { text-decoration: underline; }
+    .msg-time { font-size: 11px; color: var(--text-muted); }
+    .msg-text { font-size: 14.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .msg-text a { color: var(--accent-color); }
+    .msg-text.retracted { color: var(--text-muted); font-style: italic; }
+    .msg-img-link { display: block; line-height: 0; margin-top: 4px; }
+    .msg-img { max-width: min(100%, 360px); max-height: 320px; border-radius: 10px; border: 1px solid var(--border-color); background: var(--panel-bg); }
+    .reply-context {
+        font-size: 12px; color: var(--text-muted); margin-bottom: 2px; cursor: pointer;
+        border-left: 2px solid var(--accent-color); padding-left: 7px;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%;
+    }
+    .reply-context:hover { color: var(--text-main); }
+    .reply-context .ico { width: 12px; height: 12px; vertical-align: -1px; margin-right: 3px; }
+    .msg.highlight { background: var(--active-bg); }
+    .msg-actions {
+        display: none; position: absolute; right: 14px; top: -12px; gap: 2px;
+        background: var(--panel-bg); border: 1px solid var(--border-color); border-radius: 8px; padding: 2px;
+    }
+    .msg:hover .msg-actions, .msg.tapped .msg-actions { display: flex; }
+    .msg-actions button {
+        background: none; border: none; color: var(--text-muted); cursor: pointer;
+        font-size: 12px; padding: 4px 8px; border-radius: 6px; display: inline-flex; align-items: center; gap: 4px;
+    }
+    .msg-actions button .ico { width: 14px; height: 14px; vertical-align: 0; }
+    .msg-actions button:hover { background: var(--hover-bg); color: var(--text-main); }
+    .msg-actions .retract:hover { color: var(--danger-color); }
+    .loading, .chat-empty { text-align: center; color: var(--text-muted); font-size: 13px; padding: 40px 16px; }
+
+    .composer-wrap { flex: none; padding: 0 14px 14px; background: var(--bg-color); }
+    .reply-bar {
+        display: none; align-items: center; gap: 8px; padding: 7px 12px; margin-bottom: -6px;
+        background: var(--panel-bg); border: 1px solid var(--border-color); border-bottom: none;
+        border-radius: 10px 10px 0 0; font-size: 12.5px; color: var(--text-muted);
+    }
+    .reply-bar.show { display: flex; }
+    .reply-bar .lbl { color: var(--accent-color); font-weight: 700; flex: none; }
+    .reply-bar .pv { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .reply-bar button { background: none; border: none; color: var(--text-muted); cursor: pointer; display: flex; padding: 2px; }
+    .reply-bar button .ico { width: 15px; height: 15px; }
+    .img-preview { display: none; align-items: center; gap: 8px; margin: 0 0 8px; }
+    .img-preview.show { display: flex; }
+    .img-preview img { max-height: 72px; max-width: 120px; border-radius: 8px; border: 1px solid var(--border-color); object-fit: cover; }
+    .img-preview button { background: none; border: 1px solid var(--border-color); color: var(--text-muted); border-radius: 6px; padding: 3px 9px; font-size: 12px; cursor: pointer; }
+    .composer {
+        display: flex; align-items: flex-end; gap: 6px; background: var(--panel-bg);
+        border: 1px solid var(--border-color); border-radius: 12px; padding: 6px 6px 6px 8px;
+    }
+    .composer textarea {
+        flex: 1; resize: none; min-height: 36px; max-height: 140px; background: none; color: var(--text-main);
+        border: none; outline: none; padding: 8px 4px; font-size: 14.5px; font-family: inherit; line-height: 1.5;
+    }
+    .composer .icon-btn { width: 36px; height: 36px; }
+    .send-btn {
+        background: var(--accent-color); color: #0f172a; border: none; border-radius: 8px; flex: none;
+        padding: 0 16px; height: 36px; font-size: 13.5px; font-weight: 700; cursor: pointer;
+    }
+    .send-btn:hover { background: var(--accent-hover); }
+    .send-btn:disabled, .composer .icon-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .composer-error { margin-top: 6px; font-size: 12.5px; color: var(--danger-color); display: none; }
+    .blocked-notice { margin: 0 14px 14px; padding: 14px; text-align: center; font-size: 13px; color: var(--text-muted); background: var(--panel-bg); border: 1px solid var(--border-color); border-radius: 12px; }
+
+    /* ===== 右: メンバー ===== */
+    .members-panel {
+        width: 250px; flex: none; display: none; flex-direction: column; min-height: 0;
+        background: var(--panel-bg); border-left: 1px solid var(--border-color);
+    }
+    .members-panel.open { display: flex; }
+    .mp-scroll { flex: 1; overflow-y: auto; padding: 8px 8px 12px; min-height: 0; }
+    .mp-label { font-size: 11.5px; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: .04em; padding: 8px 8px 4px; }
+    .member-row { display: flex; align-items: center; gap: 9px; padding: 5px 8px; border-radius: 8px; }
+    .member-row:hover { background: var(--hover-bg); }
+    .member-row .avatar { width: 30px; height: 30px; font-size: 12px; }
+    .member-row a { color: inherit; text-decoration: none; font-size: 13.5px; font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .owner-tag { font-size: 10px; color: var(--accent-color); border: 1px solid var(--accent-color); border-radius: 999px; padding: 0 6px; flex: none; }
+    .kick-btn { background: none; border: 1px solid var(--border-color); color: var(--text-muted); border-radius: 6px; font-size: 11px; padding: 2px 7px; cursor: pointer; flex: none; }
+    .kick-btn:hover { color: var(--danger-color); border-color: var(--danger-color); }
+    .mp-actions { padding: 10px 12px 12px; border-top: 1px solid var(--border-color); display: flex; flex-direction: column; gap: 8px; }
+    .mp-actions button { border-radius: 8px; padding: 8px 10px; font-size: 12.5px; font-weight: 600; cursor: pointer; border: 1px solid var(--border-color); background: none; color: var(--text-main); }
+    .mp-actions .primary { background: var(--accent-color); border-color: var(--accent-color); color: #0f172a; }
+    .mp-actions .warn { color: var(--danger-color); border-color: var(--danger-color); }
+    .mp-actions .solid-danger { background: var(--danger-color); border-color: var(--danger-color); color: #fff; }
+    .mp-error { display: none; font-size: 12px; color: var(--danger-color); padding: 0 12px 8px; }
+    .mp-note { font-size: 11.5px; color: var(--text-muted); padding: 0 12px; line-height: 1.6; }
+
+    /* ===== モーダル ===== */
+    .modal-backdrop {
+        display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6);
+        z-index: 50; align-items: center; justify-content: center; padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
         background: var(--panel-bg); border: 1px solid var(--border-color);
-        border-radius: 999px; padding: 5px 13px 5px 5px;
-        text-decoration: none; color: inherit; font-size: 13px; font-weight: 600;
+        border-radius: 10px; padding: 20px; width: 100%; max-width: 420px;
+        max-height: 90vh; display: flex; flex-direction: column;
     }
-    .mutual-chip:hover { border-color: var(--accent-color); }
-    .mutual-chip .avatar { width: 26px; height: 26px; font-size: 11px; }
+    .modal h2 { margin: 0 0 14px; font-size: 16px; }
+    .modal label.lbl, .modal .lbl { display: block; font-size: 12.5px; color: var(--text-muted); margin-bottom: 6px; }
+    .modal input[type=text], .modal select, .modal textarea {
+        width: 100%; background: var(--bg-color); color: var(--text-main);
+        border: 1px solid var(--border-color); border-radius: 6px;
+        padding: 9px 10px; font-size: 14px; font-family: inherit; margin-bottom: 14px;
+    }
+    .modal textarea { resize: vertical; min-height: 70px; }
+    .pick-list { flex: 1; min-height: 80px; overflow-y: auto; margin-bottom: 8px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-color); }
+    .pick-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; cursor: pointer; font-size: 13.5px; }
+    .pick-row:hover { background: var(--hover-bg); }
+    .pick-row input { width: 16px; height: 16px; flex: none; }
+    .pick-row .avatar { width: 28px; height: 28px; font-size: 12px; background: var(--panel-bg); }
+    .pick-count { font-size: 12px; color: var(--text-muted); margin-bottom: 12px; }
+    .form-error { font-size: 12.5px; color: var(--danger-color); margin-bottom: 10px; display: none; }
+    .modal-actions { display: flex; gap: 8px; justify-content: flex-end; }
+    .modal-actions button { border-radius: 6px; padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer; }
+    .btn-cancel { background: none; border: 1px solid var(--border-color); color: var(--text-muted); }
+    .btn-submit { background: var(--accent-color); border: none; color: #0f172a; }
+    .btn-danger { background: var(--danger-color); border: none; color: #fff; }
+    .btn-submit:disabled, .btn-danger:disabled { opacity: 0.5; cursor: not-allowed; }
+    .empty-note { font-size: 13px; color: var(--text-muted); line-height: 1.7; padding: 12px 0; }
 
-    .empty-state {
-        text-align: center; color: var(--text-muted); font-size: 13px;
-        padding: 28px 16px; background: var(--panel-bg);
-        border: 1px solid var(--border-color); border-radius: 8px;
-        line-height: 1.7;
+    /* ===== スマホ: 一覧と会話を切り替え ===== */
+    @media (max-width: 760px) {
+        .sidebar { width: 100%; border-right: none; }
+        .main { display: none; }
+        body.chat-open .sidebar { display: none; }
+        body.chat-open .main { display: flex; }
+        .back-btn { display: flex; }
+        .members-panel { position: fixed; top: 0; bottom: 0; right: 0; width: min(290px, 88vw); z-index: 30; box-shadow: -8px 0 24px rgba(0,0,0,0.35); }
+        .msg-actions { right: 8px; }
     }
 </style>
 </head>
 <body>
 
-<div class="header-area">
-    <div class="header-title">✉️ メッセージ</div>
-    <a href="/">← 掲示板に戻る</a>
+<div class="app">
+    <!-- ===== 左: 会話一覧 ===== -->
+    <aside class="sidebar" id="sidebar">
+        <div class="sb-head">
+            <a class="icon-btn" href="/" aria-label="掲示板に戻る" title="掲示板に戻る">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+            </a>
+            <div class="sb-title btn-ico" style="justify-content:flex-start;"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/><polyline points="22 6 12 13 2 6"/></svg><span>メッセージ</span></div>
+            <button type="button" class="icon-btn" id="open-create" aria-label="グループを作成" title="グループを作成">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="16" y1="11" x2="22" y2="11"/></svg>
+            </button>
+        </div>
+        <div class="sb-search"><input type="search" id="search" placeholder="名前で検索" autocomplete="off"></div>
+        <div class="sb-scroll">
+            <div class="sb-label"><span>トーク</span></div>
+            <div id="conv-list"></div>
+            <div class="sb-label toggle" id="friends-toggle"><span>相互フォロー（DMを送れる相手）</span><span id="friends-chev"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></span></div>
+            <div id="friends-list"></div>
+        </div>
+    </aside>
+
+    <!-- ===== 中央 + 右 ===== -->
+    <main class="main" id="main">
+        <div class="main-empty" id="main-empty">
+            <div class="big"><svg class="ico lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 8.6 8.6 0 0 1-3.8-.9L3 21l1.9-5.2A8.4 8.4 0 1 1 21 11.5Z"/></svg></div>
+            <div id="main-empty-text">左の一覧から会話を選んでください。</div>
+        </div>
+
+        <div class="chat" id="chat">
+            <div class="chat-col">
+                <div class="chat-head">
+                    <button type="button" class="icon-btn back-btn" id="back-btn" aria-label="一覧に戻る">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+                    </button>
+                    <div id="head-title" class="head-title"></div>
+                    <div class="head-spacer"></div>
+                    <button type="button" class="head-btn danger" id="report-open" style="display:none;">通報</button>
+                    <button type="button" class="head-btn" id="members-toggle" style="display:none;"><span class="btn-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>メンバー</span></button>
+                </div>
+                <div class="messages" id="messages"></div>
+                <div id="composer-area"></div>
+            </div>
+            <aside class="members-panel" id="members-panel"></aside>
+        </div>
+    </main>
 </div>
 
-<div class="container">
-    <div class="tabs">
-        <a href="/messages" class="active">個人 (DM)</a>
-        <a href="/groups">グループ{% if unread_group_count and unread_group_count > 0 %}<span class="tab-badge">{{ unread_group_count if unread_group_count < 100 else '99+' }}</span>{% endif %}</a>
+<!-- グループ作成 -->
+<div class="modal-backdrop" id="create-modal">
+    <div class="modal">
+        <h2>グループを作成</h2>
+        <label class="lbl" for="group-name">グループ名（{{ name_max }}文字まで）</label>
+        <input type="text" id="group-name" maxlength="{{ name_max }}" placeholder="例: 将棋仲間">
+        <div class="lbl">メンバー（相互フォローの相手のみ・自分を含め最大{{ max_members }}人）</div>
+        {% if mutuals %}
+        <div class="pick-list">
+            {% for u in mutuals %}
+            <label class="pick-row">
+                <input type="checkbox" class="mutual-check" value="{{ u.public_id }}">
+                <span class="avatar">{% if u.icon_path %}<img src="{{ u.icon_path }}" alt="" loading="lazy">{% else %}{{ (u.username or '?')[:1] }}{% endif %}</span>
+                <span>{{ u.username }}</span>
+            </label>
+            {% endfor %}
+        </div>
+        <div class="pick-count" id="pick-count">0人選択中</div>
+        {% else %}
+        <div class="empty-note">相互フォローの相手がいません。<br>お互いにフォローし合うとグループに招待できます。</div>
+        {% endif %}
+        <div class="form-error" id="create-error"></div>
+        <div class="modal-actions">
+            <button type="button" class="btn-cancel" id="create-cancel">キャンセル</button>
+            <button type="button" class="btn-submit" id="create-submit" {% if not mutuals %}disabled{% endif %}>作成する</button>
+        </div>
     </div>
-
-    <div class="section-title">やり取り中</div>
-    {% if conversations %}
-    <div class="conv-list">
-        {% for c in conversations %}
-        <a class="conv-row" href="/messages/{{ c.public_id }}">
-            <span class="avatar">
-                {% if c.icon_path %}
-                <img src="{{ c.icon_path }}" alt="" loading="lazy">
-                {% else %}{{ (c.username or '?')[:1] }}{% endif %}
-            </span>
-            <span class="conv-body">
-                <div class="conv-name">{{ c.username }}</div>
-                <div class="conv-preview">{{ c.last_content or '' }}</div>
-            </span>
-            <span class="conv-side">
-                {% if c.unread_count and c.unread_count > 0 %}
-                <span class="unread-badge">{{ c.unread_count if c.unread_count < 100 else '99+' }}</span>
-                {% endif %}
-            </span>
-        </a>
-        {% endfor %}
-    </div>
-    {% else %}
-    <div class="empty-state" style="margin-bottom: 28px;">
-        まだやり取りがありません。<br>
-        相互フォローの相手にDMを送れます。
-    </div>
-    {% endif %}
-
-    <div class="section-title">相互フォロー（DMを送れる相手）</div>
-    {% if mutuals %}
-    <div class="mutual-grid">
-        {% for u in mutuals %}
-        <a class="mutual-chip" href="/messages/{{ u.public_id }}">
-            <span class="avatar">
-                {% if u.icon_path %}
-                <img src="{{ u.icon_path }}" alt="" loading="lazy">
-                {% else %}{{ (u.username or '?')[:1] }}{% endif %}
-            </span>
-            {{ u.username }}
-        </a>
-        {% endfor %}
-    </div>
-    {% else %}
-    <div class="empty-state">
-        相互フォローの相手がいません。<br>
-        気になる人のプロフィールからフォローしてみましょう。
-    </div>
-    {% endif %}
 </div>
 
+<!-- メンバー追加(オーナー) -->
+<div class="modal-backdrop" id="add-modal">
+    <div class="modal">
+        <h2>メンバーを追加</h2>
+        <div id="add-body"></div>
+        <div class="form-error" id="add-error"></div>
+        <div class="modal-actions">
+            <button type="button" class="btn-cancel" id="add-cancel">閉じる</button>
+            <button type="button" class="btn-submit" id="add-submit">選択した人を追加</button>
+        </div>
+    </div>
+</div>
+
+<!-- 通報(DM) -->
+<div class="modal-backdrop" id="report-modal">
+    <div class="modal" style="max-width:380px;">
+        <h2 id="report-title">通報</h2>
+        <label class="lbl" for="report-reason">通報理由</label>
+        <select id="report-reason">
+            {% for key, label in report_reasons.items() %}
+            <option value="{{ key }}">{{ label }}</option>
+            {% endfor %}
+        </select>
+        <label class="lbl" for="report-detail">詳細（任意・500文字まで）</label>
+        <textarea id="report-detail" maxlength="500" placeholder="状況を具体的に書いていただけると対応しやすくなります。"></textarea>
+        <div class="modal-actions">
+            <button type="button" class="btn-cancel" id="report-cancel">キャンセル</button>
+            <button type="button" class="btn-danger" id="report-submit">通報する</button>
+        </div>
+    </div>
+</div>
+
+<script>
+(function() {
+    'use strict';
+    const ME = {{ me | tojson }};
+    const RETRACTED_TEXT = {{ retracted_text | tojson }};
+    const MAX_MEMBERS = {{ max_members }};
+    const INIT = {{ {'kind': init_kind, 'id': init_id} | tojson }};
+    const MUTUALS = {{ mutuals | tojson }};
+    const IMAGE_MAX_BYTES = 8 * 1024 * 1024;
+    let items = {{ items | tojson }};
+
+    const $ = (id) => document.getElementById(id);
+    const el = {
+        convList: $('conv-list'), friendsList: $('friends-list'), search: $('search'),
+        mainEmpty: $('main-empty'), mainEmptyText: $('main-empty-text'), chat: $('chat'),
+        headTitle: $('head-title'), messages: $('messages'), composerArea: $('composer-area'),
+        membersPanel: $('members-panel'), membersToggle: $('members-toggle'), reportOpen: $('report-open'),
+    };
+
+    // ---------- ユーティリティ ----------
+    function esc(s) {
+        return String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+    }
+    // 本文は保存時にescape済み。URLだけリンク化する(サーバー側でリンク化済みのものはそのまま)
+    function renderContent(escaped) {
+        const s = String(escaped ?? '');
+        if (s.indexOf('<a href=') !== -1) return s;
+        return s.replace(/(https?:\/\/[^\s<>"']+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer nofollow">$1</a>');
+    }
+    function initial(name) { return esc(String(name || '?').slice(0, 1)); }
+    function avatarHtml(name, icon, cls) {
+        return `<span class="avatar ${cls || ''}">${icon ? `<img src="${esc(icon)}" alt="" loading="lazy">` : initial(name)}</span>`;
+    }
+    const ICON = { mail: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/><polyline points="22 6 12 13 2 6"/></svg>', chat: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 8.6 8.6 0 0 1-3.8-.9L3 21l1.9-5.2A8.4 8.4 0 1 1 21 11.5Z"/></svg>', camera: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>', users: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>', leave: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>', trash: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>', reply: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>', x: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>', plus: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>', chev: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>' };
+    const GROUP_SVG = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 11a3 3 0 1 0-2.8-4h-.2a3 3 0 0 0 3 4Zm-8 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm0 2c-2.7 0-8 1.3-8 4v2h10v-2c0-1 .4-2 1.2-2.8A11 11 0 0 0 8 13Zm8 0c-.3 0-.7 0-1 .1 1.2.9 2 2 2 3.4V19h7v-2c0-2.7-5.3-4-8-4Z"/></svg>';
+    async function postJson(url, body) {
+        const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+        return res.json();
+    }
+
+    // ---------- 状態 ----------
+    let cur = null;            // 開いている会話
+    let openToken = 0;         // 会話を素早く切り替えたとき、古い読み込み結果を捨てるための印
+    let seen = new Set();
+    let lastId = 0;
+    let lastDay = '';
+    let replyingTo = null;
+    let pendingFile = null, pendingUrl = null;
+
+    // ---------- 左: 一覧 ----------
+    function activeKey() { return cur ? cur.key : null; }
+    function renderList() {
+        const q = el.search.value.trim().toLowerCase();
+        const act = activeKey();
+        const rows = items.filter(it => !q || String(it.name || '').toLowerCase().includes(q));
+        if (!rows.length) {
+            el.convList.innerHTML = `<div class="sb-empty">${items.length ? '見つかりませんでした。' : 'まだトークがありません。<br>下の相互フォローから相手を選んでメッセージを送ったり、右上のボタンからグループを作れます。'}</div>`;
+        } else {
+            el.convList.innerHTML = rows.map(it => {
+                const unread = (it.key === act) ? 0 : (it.unread_count || 0);
+                const av = it.kind === 'group'
+                    ? `<span class="avatar group">${GROUP_SVG}</span>`
+                    : avatarHtml(it.name, it.icon_path);
+                const count = it.kind === 'group' ? `<span class="conv-count">(${it.member_count})</span>` : '';
+                const prev = it.preview || (it.kind === 'group' ? 'まだメッセージはありません' : '');
+                return `<a class="conv ${it.key === act ? 'active' : ''} ${unread ? 'unread' : ''}" href="${it.kind === 'dm' ? '/messages/' + encodeURIComponent(it.id) : '/groups/' + it.id}" data-kind="${it.kind}" data-id="${esc(it.id)}">
+                    ${av}
+                    <span class="conv-body"><span class="conv-name-row"><span class="conv-name">${esc(it.name)}</span>${count}</span><div class="conv-preview">${esc(prev)}</div></span>
+                    <span class="conv-side"><span class="conv-time">${esc(it.time || '')}</span>${unread ? `<span class="unread-badge">${unread > 99 ? '99+' : unread}</span>` : ''}</span>
+                </a>`;
+            }).join('');
+        }
+        const fr = MUTUALS.filter(u => !q || String(u.username || '').toLowerCase().includes(q));
+        el.friendsList.innerHTML = fr.length ? fr.map(u => `
+            <a class="conv ${act === 'dm:' + u.public_id ? 'active' : ''}" href="/messages/${encodeURIComponent(u.public_id)}" data-kind="dm" data-id="${esc(u.public_id)}">
+                ${avatarHtml(u.username, u.icon_path)}
+                <span class="conv-body"><span class="conv-name">${esc(u.username)}</span></span>
+            </a>`).join('') : `<div class="sb-empty">${MUTUALS.length ? '見つかりませんでした。' : '相互フォローの相手がいません。<br>気になる人のプロフィールからフォローしてみましょう。'}</div>`;
+
+        const total = items.reduce((n, it) => n + ((it.key === act) ? 0 : (it.unread_count || 0)), 0);
+        document.title = (total > 0 ? `(${total > 99 ? '99+' : total}) ` : '') + 'メッセージ | talk-ch';
+    }
+
+    let listTimer = null;
+    async function refreshList() {
+        try {
+            const res = await fetch('/api/chat/list', { cache: 'no-store' });
+            if (!res.ok) return;
+            const data = await res.json();
+            if (data.success && Array.isArray(data.items)) { items = data.items; renderList(); }
+        } catch (e) { /* 次回に任せる */ }
+    }
+    function refreshListSoon() {
+        clearTimeout(listTimer);
+        listTimer = setTimeout(refreshList, 400);
+    }
+
+    document.addEventListener('click', (e) => {
+        const a = e.target.closest('a.conv');
+        if (!a) return;
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button === 1) return;   // 新しいタブで開く操作はそのまま
+        e.preventDefault();
+        const kind = a.getAttribute('data-kind');
+        const id = a.getAttribute('data-id');
+        openConv(kind, kind === 'group' ? parseInt(id, 10) : id, true);
+    });
+    el.search.addEventListener('input', renderList);
+    $('friends-toggle').addEventListener('click', () => {
+        el.friendsList.classList.toggle('collapsed');
+        $('friends-toggle').classList.toggle('collapsed');
+    });
+
+    // ---------- 会話を開く / 閉じる ----------
+    function setMainEmpty(text) {
+        el.chat.classList.remove('show');
+        el.mainEmpty.style.display = 'flex';
+        $('main-empty-text').textContent = text || '左の一覧から会話を選んでください。';
+    }
+
+    function pathFor(kind, id) { return kind === 'dm' ? '/messages/' + encodeURIComponent(id) : '/groups/' + id; }
+
+    async function openConv(kind, id, push) {
+        const token = ++openToken;
+        const key = kind + ':' + id;
+        if (push && location.pathname !== pathFor(kind, id)) history.pushState({}, '', pathFor(kind, id));
+        document.body.classList.add('chat-open');
+        el.mainEmpty.style.display = 'none';
+        el.chat.classList.add('show');
+        cur = { kind, id, key, name: '', loaded: false };
+        el.headTitle.innerHTML = '';
+        el.composerArea.innerHTML = '';
+        el.membersPanel.classList.remove('open');
+        el.membersPanel.innerHTML = '';
+        el.membersToggle.style.display = 'none';
+        el.reportOpen.style.display = 'none';
+        el.messages.innerHTML = '<div class="loading">読み込み中…</div>';
+        resetThread();
+        renderList();
+
+        let data;
+        try {
+            const res = await fetch(kind === 'dm' ? `/api/chat/dm/${encodeURIComponent(id)}` : `/api/chat/group/${id}`, { cache: 'no-store' });
+            data = await res.json().catch(() => ({}));
+            if (token !== openToken) return;
+            if (!res.ok || !data.success) {
+                cur = null;
+                setMainEmpty(data.error || '会話を開けませんでした。');
+                if (data.removed) refreshList();
+                renderList();
+                return;
+            }
+        } catch (e) {
+            if (token !== openToken) return;
+            cur = null;
+            setMainEmpty('通信に失敗しました。');
+            renderList();
+            return;
+        }
+
+        if (kind === 'dm') {
+            cur = { kind, id, key, loaded: true, name: data.partner.username, partner: data.partner,
+                    conversationId: data.conversation_id, canSend: data.can_send, denyReason: data.deny_reason };
+            el.headTitle.innerHTML = `<a class="head-title" href="/profile/${encodeURIComponent(data.partner.public_id)}">${avatarHtml(data.partner.username, data.partner.icon_path)}<span class="head-name">${esc(data.partner.username)}</span></a>`;
+            el.reportOpen.style.display = '';
+            $('report-title').textContent = data.partner.username + ' を通報';
+        } else {
+            cur = { kind, id, key, loaded: true, name: data.group.name, group: data.group, isOwner: data.is_owner,
+                    members: data.members, addable: data.addable, canSend: true };
+            el.headTitle.innerHTML = `<span class="avatar group">${GROUP_SVG}</span><span class="head-name">${esc(data.group.name)}</span><span class="head-sub" id="head-sub">${data.members.length}人</span>`;
+            el.membersToggle.style.display = '';
+            renderMembers();
+            if (window.matchMedia('(min-width: 1000px)').matches) el.membersPanel.classList.add('open');
+        }
+        renderComposer();
+        el.messages.innerHTML = '';
+        if (!data.messages.length) {
+            el.messages.innerHTML = '<div class="chat-empty">まだメッセージはありません。最初のひとことを送ってみましょう。</div>';
+        } else {
+            data.messages.forEach(m => appendMessage(m, true));
+        }
+        scrollToBottom(true);
+        renderList();       // 開いた会話の未読バッジを消す
+        refreshListSoon();
+        el.composerArea.querySelector('textarea') && !isTouch() && el.composerArea.querySelector('textarea').focus();
+    }
+
+    function isTouch() { return window.matchMedia('(pointer: coarse)').matches; }
+
+    function closeConv(push) {
+        openToken++;
+        cur = null;
+        resetThread();
+        document.body.classList.remove('chat-open');
+        setMainEmpty();
+        if (push && location.pathname !== '/messages') history.pushState({}, '', '/messages');
+        renderList();
+    }
+    $('back-btn').addEventListener('click', () => closeConv(true));
+
+    window.addEventListener('popstate', () => routeFromLocation());
+    function routeFromLocation() {
+        const m1 = location.pathname.match(/^\/messages\/([^\/]+)\/?$/);
+        const m2 = location.pathname.match(/^\/groups\/(\d+)\/?$/);
+        if (m1) openConv('dm', decodeURIComponent(m1[1]), false);
+        else if (m2) openConv('group', parseInt(m2[1], 10), false);
+        else closeConv(false);
+    }
+
+    // ---------- メッセージ表示 ----------
+    function resetThread() {
+        seen = new Set(); lastId = 0; lastDay = '';
+        clearReply(); clearPendingImage();
+    }
+    function nearBottom() { return el.messages.scrollHeight - el.messages.scrollTop - el.messages.clientHeight < 140; }
+    function scrollToBottom(force) { if (force || nearBottom()) el.messages.scrollTop = el.messages.scrollHeight; }
+
+    // DM/グループのメッセージを同じ形に揃える
+    function norm(m) {
+        if (cur && cur.kind === 'dm') {
+            const mine = !!m.is_mine;
+            const who = mine ? ME : (cur.partner || {});
+            return { id: m.id, content: m.content, image_url: m.image_url, created_at: m.created_at, reply_to: m.reply_to,
+                     mine, name: who.username || '', pid: who.public_id || null, icon: who.icon_path || null };
+        }
+        const mine = !!ME.public_id && m.sender_public_id === ME.public_id;
+        return { id: m.id, content: m.content, image_url: m.image_url, created_at: m.created_at, reply_to: m.reply_to,
+                 mine, name: m.sender_name || '退会したユーザー', pid: m.sender_public_id || null, icon: m.sender_icon || null };
+    }
+
+    function appendMessage(raw, initialLoad) {
+        if (!cur || !cur.loaded) return;
+        const m = norm(raw);
+        const id = m.id != null ? parseInt(m.id, 10) : null;
+        if (id != null && !Number.isNaN(id)) {
+            if (seen.has(id)) return;
+            seen.add(id);
+            if (id > lastId) lastId = id;
+        }
+        const stick = initialLoad || m.mine || nearBottom();
+        const empty = el.messages.querySelector('.chat-empty, .loading');
+        if (empty) empty.remove();
+
+        const ts = String(m.created_at || '');
+        const day = ts.slice(0, 10), hm = ts.slice(11, 16);
+        if (day && day !== lastDay) {
+            const sep = document.createElement('div');
+            sep.className = 'day-sep';
+            sep.textContent = day.replace(/-/g, '/');
+            el.messages.appendChild(sep);
+            lastDay = day;
+        }
+        const senderKey = m.pid || ('n:' + m.name);
+        const prev = el.messages.lastElementChild;
+        let compact = false;
+        if (prev && prev.classList.contains('msg') && prev.dataset.sender === senderKey && !m.reply_to) {
+            const dt = new Date(ts.replace(' ', 'T')) - new Date((prev.dataset.ts || '').replace(' ', 'T'));
+            compact = !Number.isNaN(dt) && dt >= 0 && dt <= 5 * 60 * 1000;
+        }
+
+        const div = document.createElement('div');
+        div.className = 'msg' + (m.mine ? ' mine' : '') + (compact ? ' compact' : '');
+        if (id != null) div.dataset.msgId = String(id);
+        div.dataset.sender = senderKey;
+        div.dataset.ts = ts;
+        div.dataset.name = m.mine ? '自分' : m.name;
+
+        const nameHtml = m.pid
+            ? `<a class="msg-name" href="/profile/${encodeURIComponent(m.pid)}">${esc(m.name)}</a>`
+            : `<span class="msg-name">${esc(m.name)}</span>`;
+        const avInner = avatarHtml(m.name, m.icon);
+        const reply = m.reply_to
+            ? `<div class="reply-context" data-target-id="${esc(m.reply_to.id)}" title="${esc(m.reply_to.sender_name)} さんのメッセージへ">${ICON.reply}${esc(m.reply_to.sender_name)}: ${esc(m.reply_to.content)}</div>` : '';
+        const img = m.image_url
+            ? `<a class="msg-img-link" href="${esc(m.image_url)}" target="_blank" rel="noopener"><img class="msg-img" src="${esc(m.image_url)}" alt="送信画像" loading="lazy"></a>` : '';
+        const isRetracted = m.content === RETRACTED_TEXT;
+        const text = m.content ? `<div class="msg-text${isRetracted ? ' retracted' : ''}">${renderContent(m.content)}</div>` : '';
+        const actions = id != null
+            ? `<div class="msg-actions"><button type="button" class="reply-btn" title="返信">${ICON.reply}返信</button>${(m.mine && !isRetracted) ? '<button type="button" class="retract" title="送信取り消し">取り消す</button>' : ''}</div>` : '';
+
+        div.innerHTML = `
+            <div class="msg-avatar">${avInner}<span class="msg-hover-time">${esc(hm)}</span></div>
+            <div class="msg-main">
+                <div class="msg-head">${nameHtml}<span class="msg-time">${esc(hm)}</span></div>
+                ${reply}${text}${img}
+            </div>${actions}`;
+        el.messages.appendChild(div);
+        const im = div.querySelector('.msg-img');
+        if (im && stick) im.addEventListener('load', () => scrollToBottom(true));
+        if (stick) scrollToBottom(true);
+    }
+
+    function applyRetraction(id, text) {
+        const node = el.messages.querySelector(`.msg[data-msg-id="${id}"]`);
+        if (!node) return;
+        const link = node.querySelector('.msg-img-link');
+        if (link) link.remove();
+        let t = node.querySelector('.msg-text');
+        if (!t) {
+            t = document.createElement('div');
+            t.className = 'msg-text';
+            node.querySelector('.msg-main').appendChild(t);
+        }
+        t.classList.add('retracted');
+        t.textContent = text || RETRACTED_TEXT;
+        const rb = node.querySelector('.retract');
+        if (rb) rb.remove();
+    }
+
+    // メッセージ欄のクリック(返信 / 取り消し / 引用ジャンプ / スマホでのタップ表示)
+    el.messages.addEventListener('click', async (e) => {
+        const quote = e.target.closest('.reply-context');
+        if (quote) { jumpTo(quote.getAttribute('data-target-id')); return; }
+        const node = e.target.closest('.msg');
+        if (!node) return;
+        if (e.target.closest('.reply-btn')) { startReply(node.dataset.msgId); return; }
+        const rb = e.target.closest('.retract');
+        if (rb) {
+            const id = node.dataset.msgId;
+            const who = cur.kind === 'group' ? 'メンバー全員' : '相手';
+            if (!confirm(`このメッセージを送信取り消ししますか？\n${who}の画面でも「${RETRACTED_TEXT}」に変わります。`)) return;
+            rb.disabled = true;
+            try {
+                const res = await fetch(cur.kind === 'dm' ? `/api/dm/message/${id}/retract` : `/api/groups/message/${id}/retract`, { method: 'POST' });
+                const data = await res.json();
+                if (data.success) applyRetraction(id, data.text);
+                else { alert(data.error || '取り消せませんでした。'); rb.disabled = false; }
+            } catch (err) { alert('通信に失敗しました。'); rb.disabled = false; }
+            return;
+        }
+        if (e.target.closest('a')) return;
+        // タッチ端末ではホバーが無いので、タップで操作ボタンを出す
+        const was = node.classList.contains('tapped');
+        el.messages.querySelectorAll('.msg.tapped').forEach(n => n.classList.remove('tapped'));
+        if (!was) node.classList.add('tapped');
+    });
+
+    function jumpTo(id) {
+        const t = el.messages.querySelector(`.msg[data-msg-id="${id}"]`);
+        if (!t) return;
+        t.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        t.classList.add('highlight');
+        setTimeout(() => t.classList.remove('highlight'), 1200);
+    }
+
+    // ---------- 入力欄 ----------
+    function renderComposer() {
+        if (!cur) return;
+        if (!cur.canSend) {
+            el.composerArea.innerHTML = `<div class="blocked-notice">${esc(cur.denyReason || 'この相手にはメッセージを送れません。')}</div>`;
+            return;
+        }
+        el.composerArea.innerHTML = `
+            <div class="composer-wrap">
+                <div class="reply-bar" id="reply-bar"><span class="lbl">返信</span><span class="pv" id="reply-pv"></span><button type="button" id="reply-cancel" aria-label="返信をやめる">${ICON.x}</button></div>
+                <div class="img-preview" id="img-preview"><img id="img-preview-img" alt="添付する画像"><button type="button" id="img-preview-remove">取り消す</button></div>
+                <div class="composer">
+                    <input type="file" id="img-input" accept="image/jpeg,image/png,image/webp,image/gif" hidden>
+                    <button type="button" class="icon-btn" id="attach-btn" aria-label="写真を添付" title="写真を添付">${ICON.camera}</button>
+                    <textarea id="msg-input" rows="1" placeholder="${esc(cur.name)} へメッセージを送信" maxlength="1000"></textarea>
+                    <button type="button" class="send-btn" id="send-btn">送信</button>
+                </div>
+                <div class="composer-error" id="send-error"></div>
+            </div>`;
+        const input = $('msg-input');
+        $('send-btn').addEventListener('click', sendMessage);
+        input.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendMessage(); }
+        });
+        input.addEventListener('input', () => { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 140) + 'px'; });
+        $('attach-btn').addEventListener('click', () => $('img-input').click());
+        $('img-input').addEventListener('change', () => {
+            const f = $('img-input').files && $('img-input').files[0];
+            if (!f) return;
+            hideError();
+            if (f.size > IMAGE_MAX_BYTES) { clearPendingImage(); showError('画像は8MB以下にしてください。'); return; }
+            pendingFile = f;
+            if (pendingUrl) URL.revokeObjectURL(pendingUrl);
+            pendingUrl = URL.createObjectURL(f);
+            $('img-preview-img').src = pendingUrl;
+            $('img-preview').classList.add('show');
+        });
+        $('img-preview-remove').addEventListener('click', clearPendingImage);
+        $('reply-cancel').addEventListener('click', clearReply);
+    }
+    function showError(msg) { const n = $('send-error'); if (n) { n.textContent = msg; n.style.display = 'block'; } }
+    function hideError() { const n = $('send-error'); if (n) n.style.display = 'none'; }
+    function clearPendingImage() {
+        pendingFile = null;
+        if (pendingUrl) { URL.revokeObjectURL(pendingUrl); pendingUrl = null; }
+        const fi = $('img-input'); if (fi) fi.value = '';
+        const pv = $('img-preview'); if (pv) pv.classList.remove('show');
+    }
+    function startReply(msgId) {
+        const node = el.messages.querySelector(`.msg[data-msg-id="${msgId}"]`);
+        if (!node || !$('reply-bar')) return;
+        replyingTo = String(msgId);
+        const t = node.querySelector('.msg-text');
+        const pv = (t && t.textContent.trim()) ? t.textContent.trim() : (node.querySelector('.msg-img') ? '画像' : '');
+        $('reply-pv').textContent = node.dataset.name + ': ' + pv.slice(0, 40);
+        $('reply-bar').classList.add('show');
+        $('msg-input').focus();
+    }
+    function clearReply() {
+        replyingTo = null;
+        const b = $('reply-bar'); if (b) b.classList.remove('show');
+        const p = $('reply-pv'); if (p) p.textContent = '';
+    }
+
+    let sending = false;
+    async function sendMessage() {
+        if (!cur || !cur.canSend || sending) return;
+        const input = $('msg-input');
+        const content = input.value.trim();
+        if (!content && !pendingFile) return;
+        sending = true;
+        const target = cur;
+        $('send-btn').disabled = true; $('attach-btn').disabled = true;
+        hideError();
+        try {
+            const fd = new FormData();
+            fd.append('content', content);
+            if (pendingFile) fd.append('image', pendingFile);
+            if (replyingTo) fd.append('reply_to_id', String(replyingTo));
+            const url = target.kind === 'dm' ? `/api/dm/${encodeURIComponent(target.id)}/send` : `/api/groups/${target.id}/send`;
+            const res = await fetch(url, { method: 'POST', body: fd });
+            const data = await res.json();
+            if (data.success) {
+                input.value = ''; input.style.height = 'auto';
+                clearPendingImage(); clearReply();
+                if (cur && cur.key === target.key) appendMessage({ ...data.message, is_mine: true });
+                refreshListSoon();
+            } else {
+                showError(data.error || '送信に失敗しました。');
+            }
+        } catch (e) {
+            showError('通信に失敗しました。');
+        } finally {
+            sending = false;
+            const sb = $('send-btn'), ab = $('attach-btn');
+            if (sb) sb.disabled = false;
+            if (ab) ab.disabled = false;
+            const inp = $('msg-input'); if (inp && !isTouch()) inp.focus();
+        }
+    }
+
+    // ---------- 右: グループのメンバー ----------
+    function renderMembers() {
+        if (!cur || cur.kind !== 'group') return;
+        const g = cur.group;
+        const rows = cur.members.map(u => `
+            <div class="member-row">
+                ${avatarHtml(u.username, u.icon_path)}
+                <a href="/profile/${encodeURIComponent(u.public_id)}">${esc(u.username)}</a>
+                ${u.id === g.owner_id ? '<span class="owner-tag">オーナー</span>' : ''}
+                ${(cur.isOwner && u.id !== g.owner_id) ? `<button type="button" class="kick-btn" data-public-id="${esc(u.public_id)}" data-name="${esc(u.username)}">外す</button>` : ''}
+            </div>`).join('');
+        el.membersPanel.innerHTML = `
+            <div class="mp-scroll"><div class="mp-label">メンバー — ${cur.members.length} / ${MAX_MEMBERS}人</div>${rows}</div>
+            <div class="mp-error" id="mp-error"></div>
+            <div class="mp-actions">
+                ${cur.isOwner ? `<button type="button" class="primary btn-ico" id="mp-add">${ICON.plus}メンバーを追加</button><div class="mp-note">追加された人には、参加前のメッセージは表示されません。</div>` : ''}
+                <button type="button" class="warn btn-ico" id="mp-leave">${ICON.leave}このグループを脱退する</button>
+                ${cur.isOwner ? `<button type="button" class="solid-danger btn-ico" id="mp-delete">${ICON.trash}グループを削除する</button>` : ''}
+            </div>`;
+        const hs = $('head-sub'); if (hs) hs.textContent = cur.members.length + '人';
+    }
+    function mpFail(msg) { const n = $('mp-error'); if (n) { n.textContent = msg; n.style.display = 'block'; } }
+    el.membersToggle.addEventListener('click', () => el.membersPanel.classList.toggle('open'));
+
+    el.membersPanel.addEventListener('click', async (e) => {
+        if (!cur || cur.kind !== 'group') return;
+        const gid = cur.id;
+        const kick = e.target.closest('.kick-btn');
+        if (kick) {
+            if (!confirm(`${kick.getAttribute('data-name')} さんをこのグループから外しますか？`)) return;
+            kick.disabled = true;
+            try {
+                const data = await postJson(`/api/groups/${gid}/members/${encodeURIComponent(kick.getAttribute('data-public-id'))}/remove`);
+                if (data.success) { await openConv('group', gid, false); refreshListSoon(); }
+                else { mpFail(data.error || '外せませんでした。'); kick.disabled = false; }
+            } catch (err) { mpFail('通信に失敗しました。'); kick.disabled = false; }
+            return;
+        }
+        if (e.target.closest('#mp-add')) { openAddModal(); return; }
+        if (e.target.closest('#mp-leave')) {
+            let msg = 'このグループを脱退しますか？\nこのグループのメッセージは見られなくなります。';
+            if (cur.members.length <= 1) msg = 'あなたが最後のメンバーです。脱退するとグループとメッセージはすべて削除されます。よろしいですか？';
+            else if (cur.isOwner) msg += '\n(オーナーは、最も早く参加したメンバーに引き継がれます)';
+            if (!confirm(msg)) return;
+            try {
+                const data = await postJson(`/api/groups/${gid}/leave`);
+                if (data.success) { closeConv(true); refreshList(); } else mpFail(data.error || '脱退できませんでした。');
+            } catch (err) { mpFail('通信に失敗しました。'); }
+            return;
+        }
+        if (e.target.closest('#mp-delete')) {
+            if (!confirm('このグループを削除しますか？\nメッセージと画像はすべて消え、メンバー全員が見られなくなります。この操作は取り消せません。')) return;
+            try {
+                const data = await postJson(`/api/groups/${gid}/delete`);
+                if (data.success) { closeConv(true); refreshList(); } else mpFail(data.error || '削除できませんでした。');
+            } catch (err) { mpFail('通信に失敗しました。'); }
+        }
+    });
+
+    // メンバー追加モーダル
+    const addModal = $('add-modal');
+    function openAddModal() {
+        $('add-error').style.display = 'none';
+        const can = cur.addable.length && cur.members.length < MAX_MEMBERS;
+        $('add-body').innerHTML = can
+            ? `<div class="pick-list">${cur.addable.map(u => `<label class="pick-row"><input type="checkbox" class="add-check" value="${esc(u.public_id)}">${avatarHtml(u.username, u.icon_path)}<span>${esc(u.username)}</span></label>`).join('')}</div>`
+            : '<div class="empty-note">追加できる相互フォローの相手がいません（または人数の上限です）。</div>';
+        $('add-submit').style.display = can ? '' : 'none';
+        addModal.classList.add('open');
+    }
+    $('add-cancel').addEventListener('click', () => addModal.classList.remove('open'));
+    addModal.addEventListener('click', (e) => { if (e.target === addModal) addModal.classList.remove('open'); });
+    $('add-submit').addEventListener('click', async () => {
+        const ids = Array.from(document.querySelectorAll('.add-check:checked')).map(c => c.value);
+        const err = $('add-error'); err.style.display = 'none';
+        if (!ids.length) { err.textContent = '追加する人を選んでください。'; err.style.display = 'block'; return; }
+        const gid = cur.id;
+        $('add-submit').disabled = true;
+        try {
+            const data = await postJson(`/api/groups/${gid}/members`, { public_ids: ids });
+            if (data.success) { addModal.classList.remove('open'); await openConv('group', gid, false); refreshListSoon(); }
+            else { err.textContent = data.error || '追加できませんでした。'; err.style.display = 'block'; }
+        } catch (e) { err.textContent = '通信に失敗しました。'; err.style.display = 'block'; }
+        $('add-submit').disabled = false;
+    });
+
+    // ---------- グループ作成 ----------
+    const createModal = $('create-modal');
+    const MAX_PICK = MAX_MEMBERS - 1;
+    $('open-create').addEventListener('click', () => createModal.classList.add('open'));
+    $('create-cancel').addEventListener('click', () => createModal.classList.remove('open'));
+    createModal.addEventListener('click', (e) => { if (e.target === createModal) createModal.classList.remove('open'); });
+    function picked() { return Array.from(document.querySelectorAll('.mutual-check:checked')).map(c => c.value); }
+    document.querySelectorAll('.mutual-check').forEach(c => c.addEventListener('change', () => {
+        if (picked().length > MAX_PICK) c.checked = false;
+        const pc = $('pick-count'); if (pc) pc.textContent = picked().length + '人選択中';
+    }));
+    $('create-submit').addEventListener('click', async () => {
+        const name = $('group-name').value.trim();
+        const ids = picked();
+        const errEl = $('create-error'); errEl.style.display = 'none';
+        if (!name) { errEl.textContent = 'グループ名を入力してください。'; errEl.style.display = 'block'; return; }
+        if (!ids.length) { errEl.textContent = 'メンバーを1人以上選んでください。'; errEl.style.display = 'block'; return; }
+        const btn = $('create-submit'); btn.disabled = true;
+        try {
+            const data = await postJson('/api/groups', { name, public_ids: ids });
+            if (data.success) {
+                createModal.classList.remove('open');
+                $('group-name').value = '';
+                document.querySelectorAll('.mutual-check:checked').forEach(c => { c.checked = false; });
+                const pc = $('pick-count'); if (pc) pc.textContent = '0人選択中';
+                await refreshList();
+                const m = String(data.url || '').match(/\/groups\/(\d+)/);
+                if (m) openConv('group', parseInt(m[1], 10), true);
+                btn.disabled = false;
+                return;
+            }
+            errEl.textContent = data.error || '作成に失敗しました。';
+            errEl.style.display = 'block';
+        } catch (e) {
+            errEl.textContent = '通信に失敗しました。';
+            errEl.style.display = 'block';
+        }
+        btn.disabled = false;
+    });
+
+    // ---------- 通報(DM) ----------
+    const reportModal = $('report-modal');
+    el.reportOpen.addEventListener('click', () => reportModal.classList.add('open'));
+    $('report-cancel').addEventListener('click', () => reportModal.classList.remove('open'));
+    reportModal.addEventListener('click', (e) => { if (e.target === reportModal) reportModal.classList.remove('open'); });
+    $('report-submit').addEventListener('click', async () => {
+        if (!cur || cur.kind !== 'dm') return;
+        try {
+            const data = await postJson('/api/report', {
+                target_type: 'user', target_id: cur.partner.public_id,
+                reason: $('report-reason').value, detail: $('report-detail').value
+            });
+            if (data.success) {
+                reportModal.classList.remove('open');
+                $('report-detail').value = '';
+                alert(data.already ? 'このユーザーは既に通報済みです。' : '通報を受け付けました。');
+            } else alert(data.error || '通報に失敗しました。');
+        } catch (e) { alert('通信に失敗しました。'); }
+    });
+
+    // ---------- リアルタイム(WebSocket) + ポーリング(保険) ----------
+    function leaveRemoved(deleted) {
+        alert(deleted ? 'このグループは作成者によって削除されました。' : 'このグループから外されたか、グループが削除されました。');
+        closeConv(true);
+        refreshList();
+    }
+    function notify(title, body) {
+        if ('Notification' in window && Notification.permission === 'granted' && document.visibilityState !== 'visible') {
+            try { new Notification(title, { body }); } catch (e) {}
+        }
+    }
+
+    let ws = null, reconnectDelay = 1000, pingTimer = null, failStreak = 0;
+    function connectWS() {
+        const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        ws = new WebSocket(`${proto}//${location.host}/ws/dm`);
+        let opened = false;
+        ws.onopen = () => {
+            opened = true; failStreak = 0; reconnectDelay = 1000;
+            if (pingTimer) clearInterval(pingTimer);
+            pingTimer = setInterval(() => { if (ws && ws.readyState === WebSocket.OPEN) ws.send('ping'); }, 25000);
+        };
+        ws.onmessage = (event) => {
+            let d;
+            try { d = JSON.parse(event.data); } catch { return; }
+            if (d.type === 'pong') return;
+            const inDm = cur && cur.loaded && cur.kind === 'dm';
+            const inGroup = cur && cur.loaded && cur.kind === 'group';
+            if (d.type === 'dm_new') {
+                if (inDm && d.from_public_id === cur.id) appendMessage(d.message);
+                else notify('talk-ch', `${d.from_username || '誰か'} からDMが届きました`);
+                refreshListSoon();
+            } else if (d.type === 'dm_sent') {
+                if (inDm && d.to_public_id === cur.id) appendMessage(d.message);
+                refreshListSoon();
+            } else if (d.type === 'dm_retracted') {
+                if (inDm && cur.conversationId && d.conversation_id === cur.conversationId) applyRetraction(d.message_id, d.text);
+                refreshListSoon();
+            } else if (d.type === 'group_new') {
+                if (inGroup && d.group_id === cur.id) appendMessage(d.message);
+                else if (!(d.from_public_id && d.from_public_id === ME.public_id)) notify('talk-ch', `${d.group_name || 'グループ'}: ${d.from_username || '誰か'} さんの新着メッセージ`);
+                refreshListSoon();
+            } else if (d.type === 'group_retracted') {
+                if (inGroup && d.group_id === cur.id) applyRetraction(d.message_id, d.text);
+                refreshListSoon();
+            } else if (d.type === 'group_removed' || d.type === 'group_deleted') {
+                if (inGroup && d.group_id === cur.id) leaveRemoved(d.type === 'group_deleted');
+                else refreshListSoon();
+            }
+        };
+        ws.onclose = () => {
+            if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+            if (opened) failStreak = 0; else failStreak++;
+            setTimeout(connectWS, reconnectDelay);
+            reconnectDelay = Math.min(reconnectDelay * 2, failStreak >= 5 ? 300000 : 30000);
+        };
+        ws.onerror = () => { try { ws.close(); } catch {} };
+    }
+    connectWS();
+
+    // 開いている会話の新着を数秒おきに取りに行く(WebSocketが届かない環境の保険。既読もここで付く)
+    async function pollCurrent() {
+        if (!cur || !cur.loaded || document.visibilityState === 'hidden') return;
+        const target = cur;
+        try {
+            const url = target.kind === 'dm'
+                ? `/api/dm/${encodeURIComponent(target.id)}/poll?after_id=${lastId}`
+                : `/api/groups/${target.id}/poll?after_id=${lastId}`;
+            const res = await fetch(url, { cache: 'no-store' });
+            const data = await res.json().catch(() => ({}));
+            if (!cur || cur.key !== target.key) return;
+            if (target.kind === 'group' && data.removed) { leaveRemoved(false); return; }
+            if (!res.ok || !data.success) return;
+            if (Array.isArray(data.messages)) data.messages.forEach(m => appendMessage(m));
+            if (Array.isArray(data.retracted_ids)) data.retracted_ids.forEach(rid => applyRetraction(rid, data.retracted_text));
+        } catch (e) { /* 次回に任せる */ }
+    }
+    setInterval(pollCurrent, 4000);
+    setInterval(refreshList, 30000);                      // 一覧も保険で定期更新
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { refreshList(); pollCurrent(); } });
+
+    // ---------- 起動 ----------
+    renderList();
+    if (INIT.kind === 'dm' && INIT.id) openConv('dm', INIT.id, false);
+    else if (INIT.kind === 'group' && INIT.id) openConv('group', parseInt(INIT.id, 10), false);
+    else setMainEmpty();
+    if ('Notification' in window && Notification.permission === 'default') {
+        document.addEventListener('click', () => { Notification.requestPermission(); }, { once: true });
+    }
+})();
+</script>
 </body>
 </html>
