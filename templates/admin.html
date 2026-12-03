@@ -875,7 +875,7 @@
             daysSel.closest('.field').hidden = !(CAN_MODERATE && actSel.value === 'shadow');
             const v = idIn.value.trim();
             if (type === 'reply' || !v) { openLink.hidden = true; }
-            else { openLink.hidden = false; openLink.href = (type === 'thread' ? '/thread/' : '/profile/') + encodeURIComponent(v); }
+            else { openLink.hidden = false; openLink.href = '{{ main_url }}' + (type === 'thread' ? '/thread/' : '/profile/') + encodeURIComponent(v); }
         }
         function show(ok, text) {
             out.className = 'mod-result ' + (ok ? 'ok' : 'err');
