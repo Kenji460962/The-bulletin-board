@@ -825,12 +825,25 @@
                 let data;
                 try { data = JSON.parse(event.data); } catch (e) { return; }
                 if (data.type === 'pong') { clearTimeout(dmPong); return; }
+                if (data.type === 'group_new') {
+                    if (data.from_public_id && CURRENT_MEMBER.public_id && data.from_public_id === CURRENT_MEMBER.public_id) return;
+                    unread += 1;
+                    render();
+                    const gname = data.group_name || 'グループ';
+                    const gwho = data.from_username || '誰か';
+                    showToast(`${gname}: ${gwho} さんの新着メッセージ`, `/groups/${data.group_id}`);
+                    if ('Notification' in window && Notification.permission === 'granted'
+                        && document.visibilityState !== 'visible') {
+                        new Notification('talk-ch', { body: `${gname}: ${gwho} さんの新着メッセージ` });
+                    }
+                    return;
+                }
                 if (data.type === 'dm_new') {
                     unread += 1;
                     render();
                     const who = data.from_username || '新着メッセージ';
                     const link = data.from_public_id ? `/messages/${data.from_public_id}` : '/messages';
-                    showToast(`✉️ ${who} からDMが届きました`, link);
+                    showToast(`${who} からDMが届きました`, link);
                     if ('Notification' in window && Notification.permission === 'granted'
                         && document.visibilityState !== 'visible') {
                         new Notification('talk-ch', { body: `${who} からDMが届きました` });
