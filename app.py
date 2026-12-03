@@ -820,6 +820,121 @@ async def response_to_uptimerobot(request: Request, call_next):
 
 
 # =========================
+# 管理画面のサブドメイン分離
+# =========================
+# 環境変数 ADMIN_HOST(例: admin.talk-ch.com)を設定すると有効になる。未設定なら何も変わらない。
+#   ・admin側のURLには /admin が付かない(admin.talk-ch.com/ が管理画面、/db、/shadow_bans …)。内部のルートは今まで通り /admin/…
+#   ・admin側で扱うのは管理画面に必要なパスだけ(それ以外は本体サイトへ誘導)
+#   ・本体サイト側で GET /admin... を開いたら ADMIN_HOST へ転送する
+#   ・セッションCookieはホスト別(ドメイン指定なし)のまま。管理画面は admin 側で別にログインする
+#   ・/api/admin/... は本体サイトのスレ画面(削除・非表示ボタン)も使うため、両方のホストで有効のまま
+ADMIN_HOST = os.environ.get('ADMIN_HOST', '').strip().lower()
+MAIN_ORIGIN = os.environ.get('MAIN_ORIGIN', 'https://talk-ch.com').strip().rstrip('/')
+# admin側でそのまま通すパス(/admin を付けない)と、admin側の「/」直下に置く管理ページ(実体は /admin/…)
+_ADMIN_HOST_PASSTHRU = {'/login', '/login_secret_8823', '/logout', '/staff_logout', '/favicon.ico', '/robots.txt'}
+_ADMIN_HOST_PAGES = {'db', 'shadow_bans', 'reports', 'analytics'}
+
+
+def _req_host(request: Request) -> str:
+    return (request.headers.get('host') or '').split(':')[0].strip().lower()
+
+
+def _is_admin_host(request: Request) -> bool:
+    return bool(ADMIN_HOST) and _req_host(request) == ADMIN_HOST
+
+
+def _admin_internal_path(path: str):
+    """admin側のURL → アプリ内部のルート(/admin付き)。admin側で扱わないパスは None。
+    例: / → /admin、/db/xxx → /admin/db/xxx、/login → /login(そのまま)"""
+    if path == '/':
+        return '/admin'
+    if path in _ADMIN_HOST_PASSTHRU or path.startswith('/static/') or path.startswith('/api/admin/'):
+        return path
+    if path.lstrip('/').split('/', 1)[0] in _ADMIN_HOST_PAGES:
+        return '/admin' + path
+    return None
+
+
+def _strip_admin(url: str) -> str:
+    """/admin → /、/admin/db → /db、/admin?x=1 → /?x=1(それ以外はそのまま)"""
+    m = re.match(r'^/admin(?=$|[/?#])(.*)$', url, re.S)
+    if not m:
+        return url
+    rest = m.group(1)
+    return rest if rest.startswith('/') else '/' + rest
+
+
+_ADMIN_LOCATION_RE = re.compile(r'^((?:https?://[^/]+)?)(/admin(?:[/?#].*)?)$', re.S)
+_ADMIN_ATTR_RE = re.compile(r"""(href|action)=(["'])(/admin(?:[/?#][^"']*)?)\2""")
+
+
+def _admin_attr_sub(m):
+    return f'{m.group(1)}={m.group(2)}{_strip_admin(m.group(3))}{m.group(2)}'
+
+
+_ADMIN_LINK_KEEP_RE = re.compile(r'(href|action)="/(?!admin|api/admin|static/|login|logout|staff_logout|/)')
+
+
+def _admin_rewrite_main_links(response, request: Request):
+    """管理画面(admin側)のHTML内にある本体サイト向けの相対リンクを、本体サイトの絶対URLに直す。
+    (/thread/.. /profile/.. /market/.. や「掲示板に戻る」の / など。/admin系は相対のまま)"""
+    if not _is_admin_host(request):
+        return response
+    html = response.body.decode('utf-8')
+    html = _ADMIN_LINK_KEEP_RE.sub(lambda m: f'{m.group(1)}="{MAIN_ORIGIN}/', html)
+    return HTMLResponse(content=html, status_code=response.status_code)
+
+
+@app.middleware("http")
+async def split_admin_subdomain(request: Request, call_next):
+    if not ADMIN_HOST:
+        return await call_next(request)
+    path = request.url.path
+    qs = ('?' + request.url.query) if request.url.query else ''
+    if _is_admin_host(request):
+        # admin側のURLに /admin は無い(/admin… で来たら、/admin を外したURLへ)
+        if path == '/admin' or path.startswith('/admin/'):
+            if request.method == 'GET':
+                return RedirectResponse(url=_strip_admin(path) + qs, status_code=302)
+            return error_page("ページが見つかりません。", 404)
+        internal = _admin_internal_path(path)
+        if internal is None:
+            if request.method == 'GET':
+                return RedirectResponse(url=MAIN_ORIGIN + path + qs, status_code=302)
+            return error_page("このページは管理画面からは使えません。", 404)
+        if internal != path:
+            request.scope['path'] = internal
+            request.scope['raw_path'] = internal.encode()
+        response = await call_next(request)
+        # 出力側: リダイレクト先とHTML内のリンクから /admin を外す
+        loc = response.headers.get('location')
+        if loc:
+            m = _ADMIN_LOCATION_RE.match(loc)
+            if m:
+                response.headers['location'] = m.group(1) + _strip_admin(m.group(2))
+        ctype = (response.headers.get('content-type') or '').lower()
+        if ctype.startswith('text/html') and not response.headers.get('content-encoding') and hasattr(response, 'body_iterator'):
+            chunks = []
+            async for c in response.body_iterator:
+                chunks.append(c if isinstance(c, bytes) else str(c).encode('utf-8'))
+            html = b''.join(chunks).decode('utf-8', 'replace')
+            data = _ADMIN_ATTR_RE.sub(_admin_attr_sub, html).encode('utf-8')
+            raw = [(k, v) for k, v in response.raw_headers if k.lower() != b'content-length']
+            raw.append((b'content-length', str(len(data)).encode()))
+            new_resp = Response(content=data, status_code=response.status_code)
+            new_resp.raw_headers = raw
+            response = new_resp
+        response.headers['X-Robots-Tag'] = 'noindex, nofollow'
+        if not path.startswith('/static/'):
+            response.headers.setdefault('Cache-Control', 'no-store')
+        return response
+    # 本体サイト側: 管理画面のページ(GET)は admin 側へ転送する
+    if request.method == 'GET' and (path == '/admin' or path.startswith('/admin/')):
+        return RedirectResponse(url=f'https://{ADMIN_HOST}{_strip_admin(path)}{qs}', status_code=302)
+    return await call_next(request)
+
+
+# =========================
 # 簡易アクセス解析
 # トップページとスレッド閲覧のPVだけを対象に、非同期(別スレッド)でD1へ記録する。
 # レスポンスをブロックしないよう、書き込みはfire-and-forestで投げっぱなしにする。
@@ -7826,6 +7941,8 @@ async def _build_ban_lists():
 @app.get('/admin')
 async def admin_dashboard(request: Request):
     if not can_access_dashboard(request):
+        if _is_admin_host(request) and not is_member_logged_in(request):
+            return RedirectResponse(url='/login', status_code=303)
         return error_page("権限がありません。", 403)
 
     status = request.query_params.get('status', 'open')
@@ -8051,7 +8168,8 @@ async def admin_dashboard(request: Request):
             r['pct'] = round((r.get(key, 0) or 0) * 100 / total, 1)
         return rows
 
-    return templates.TemplateResponse(request, 'admin.html', {
+    _admin_resp = templates.TemplateResponse(request, 'admin.html', {
+        'main_url': MAIN_ORIGIN if _is_admin_host(request) else '',
         'reports': reports,
         'status': status,
         'open_count': open_count_res[0]['cnt'] if open_count_res else 0,
@@ -8072,6 +8190,7 @@ async def admin_dashboard(request: Request):
         'devices': _with_pct(devices),
         'browsers': _with_pct(browsers),
     })
+    return _admin_rewrite_main_links(_admin_resp, request)
 
 
 # 旧URL（ブックマーク・過去のリンク対策として残しておく）
