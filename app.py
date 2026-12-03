@@ -5777,22 +5777,32 @@ async def get_follow_counts(user_id: int) -> dict:
 
 
 async def get_unread_dm_count(request: Request) -> int:
-    """未読DM件数。未ログイン時は0。ヘッダーのバッジ表示に使う。"""
+    """未読メッセージ件数(DM + グループの合算)。未ログイン時は0。ヘッダー/サイドバーのバッジ表示に使う。
+    DMとグループを一つの「メッセージ」にまとめたため、バッジも合算で出す。"""
     if not is_member_logged_in(request):
         return 0
     member_id = request.session.get('member_id')
-    try:
-        res = await execute_query(
+    dm_res, group_cnt = await asyncio.gather(
+        execute_query(
             "SELECT COUNT(*) AS cnt FROM dm_messages m "
             "JOIN dm_conversations c ON c.id = m.conversation_id "
             "WHERE (c.user_a_id = ? OR c.user_b_id = ?) "
             "  AND m.sender_id != ? AND m.read_at IS NULL",
             [member_id, member_id, member_id]
-        )
-        return res[0]['cnt'] if res else 0
-    except Exception as e:
-        print(f"未読DM件数の取得エラー: {e}")
-        return 0
+        ),
+        get_unread_group_count(member_id),
+        return_exceptions=True,
+    )
+    total = 0
+    if isinstance(dm_res, Exception):
+        print(f"未読DM件数の取得エラー: {dm_res}")
+    elif dm_res:
+        total += dm_res[0]['cnt']
+    if isinstance(group_cnt, Exception):
+        print(f"未読グループ件数の取得エラー: {group_cnt}")
+    else:
+        total += group_cnt or 0
+    return total
 
 
 async def _get_or_create_conversation(user_a: int, user_b: int) -> int:
@@ -6066,18 +6076,14 @@ async def api_block_toggle(request: Request, public_id: str):
 # ---------------------------------------------------------------------
 # DM
 # ---------------------------------------------------------------------
-@app.get('/messages')
-async def dm_list(request: Request):
-    if not is_member_logged_in(request):
-        return RedirectResponse(url='/login')
-    member_id = request.session.get('member_id')
-
-    conversations, mutuals, unread_dm_count, unread_group_count = await asyncio.gather(
+async def _build_chat_items(member_id: int) -> list:
+    """DMとグループを同じ形に揃え、最終メッセージ順に並べた一覧を返す(サイドバー用)。"""
+    conversations, groups = await asyncio.gather(
         execute_query(
             "SELECT c.id AS conversation_id, "
             "       u.username, u.public_id, u.icon_path, "
             "       c.last_message_at, "
-            "       (SELECT COALESCE(NULLIF(m.content, ''), CASE WHEN m.image_key IS NOT NULL THEN '📷 画像' END) "
+            "       (SELECT COALESCE(NULLIF(m.content, ''), CASE WHEN m.image_key IS NOT NULL THEN '[画像]' END) "
             "          FROM dm_messages m WHERE m.conversation_id = c.id "
             "          ORDER BY m.id DESC LIMIT 1) AS last_content, "
             "       (SELECT COUNT(*) FROM dm_messages m2 WHERE m2.conversation_id = c.id "
@@ -6088,7 +6094,64 @@ async def dm_list(request: Request):
             "ORDER BY c.last_message_at DESC LIMIT 100",
             [member_id, member_id, member_id, member_id]
         ),
-        # 相互フォロー（＝DMを新規に送れる相手）の一覧
+        execute_query(
+            "SELECT g.id, g.name, g.last_message_at, "
+            "  COALESCE(g.last_message_at, g.created_at) AS sort_at, "
+            "  (SELECT COUNT(*) FROM group_members x WHERE x.group_id = g.id) AS member_count, "
+            "  (SELECT COALESCE(NULLIF(gm.content, ''), CASE WHEN gm.image_key IS NOT NULL THEN '[画像]' END) "
+            "     FROM group_messages gm WHERE gm.group_id = g.id AND gm.id > m.join_after_id "
+            "     ORDER BY gm.id DESC LIMIT 1) AS last_content, "
+            "  (SELECT COUNT(*) FROM group_messages gm2 WHERE gm2.group_id = g.id "
+            "     AND gm2.id > m.last_read_id AND gm2.id > m.join_after_id AND gm2.sender_id != ?) AS unread_count "
+            "FROM group_members m JOIN group_chats g ON g.id = m.group_id "
+            "WHERE m.user_id = ? "
+            "ORDER BY COALESCE(g.last_message_at, g.created_at) DESC LIMIT 100",
+            [member_id, member_id]
+        ),
+    )
+    items = []
+    for c in (conversations or []):
+        # 本文は保存時にescape済み。Jinja/JSの自動エスケープと二重にならないよう戻して短縮する
+        text = html.unescape(str(c.get('last_content') or ''))
+        items.append({
+            'kind': 'dm',
+            'key': f"dm:{c['public_id']}",
+            'id': c['public_id'],
+            'name': c['username'],
+            'icon_path': c.get('icon_path'),
+            'preview': text[:40] + ('…' if len(text) > 40 else ''),
+            'time': _to_jst_string(c.get('last_message_at'))[5:16],
+            'unread_count': c.get('unread_count') or 0,
+            'member_count': None,
+            'sort_at': str(c.get('last_message_at') or ''),
+        })
+    for g in (groups or []):
+        text = html.unescape(str(g.get('last_content') or ''))
+        items.append({
+            'kind': 'group',
+            'key': f"group:{g['id']}",
+            'id': g['id'],
+            'name': g['name'],
+            'icon_path': None,
+            'preview': text[:40] + ('…' if len(text) > 40 else ''),
+            'time': _to_jst_string(g.get('last_message_at'))[5:16] if g.get('last_message_at') else '',
+            'unread_count': g.get('unread_count') or 0,
+            'member_count': g.get('member_count') or 0,
+            'sort_at': str(g.get('sort_at') or ''),
+        })
+    items.sort(key=lambda x: x['sort_at'], reverse=True)
+    return items[:100]
+
+
+async def _render_messages_page(request: Request, init_kind=None, init_id=None):
+    """DM・グループ・一覧を1枚にまとめたメッセージ画面(Discord風)。
+    /messages, /messages/{public_id}, /groups/{id} はどれもこの画面を返し、最初に開く会話だけが違う。"""
+    if not is_member_logged_in(request):
+        return RedirectResponse(url='/login')
+    member_id = request.session.get('member_id')
+
+    items, mutuals, me_res = await asyncio.gather(
+        _build_chat_items(member_id),
         execute_query(
             "SELECT u.username, u.public_id, u.icon_path FROM follows f1 "
             "JOIN follows f2 ON f2.follower_id = f1.followee_id AND f2.followee_id = f1.follower_id "
@@ -6096,30 +6159,52 @@ async def dm_list(request: Request):
             "WHERE f1.follower_id = ? ORDER BY u.username LIMIT 200",
             [member_id]
         ),
-        get_unread_dm_count(request),
-        get_unread_group_count(member_id),
+        execute_query("SELECT username, public_id, icon_path FROM users WHERE id = ?", [member_id]),
     )
-
+    me = (me_res or [{}])[0]
     return templates.TemplateResponse(request, 'messages.html', {
-        'conversations': conversations or [],
+        'items': items,
         'mutuals': mutuals or [],
-        'unread_dm_count': unread_dm_count,
-        'unread_group_count': unread_group_count,
+        'me': {'username': me.get('username') or '', 'public_id': me.get('public_id'), 'icon_path': me.get('icon_path')},
+        'init_kind': init_kind,
+        'init_id': init_id,
+        'retracted_text': RETRACTED_TEXT,
+        'report_reasons': REPORT_REASONS,
+        'max_members': GROUP_MAX_MEMBERS,
+        'name_max': GROUP_NAME_MAX,
     })
+
+
+@app.get('/messages')
+async def dm_list(request: Request):
+    return await _render_messages_page(request)
 
 
 @app.get('/messages/{public_id}')
 async def dm_conversation(request: Request, public_id: str):
-    if not is_member_logged_in(request):
-        return RedirectResponse(url='/login')
-    member_id = request.session.get('member_id')
+    return await _render_messages_page(request, 'dm', public_id)
 
-    partner_res, unread_dm_count = await asyncio.gather(
-        execute_query("SELECT id, username, public_id, icon_path FROM users WHERE public_id = ?", [public_id]),
-        get_unread_dm_count(request),
+
+@app.get('/api/chat/list')
+async def api_chat_list(request: Request):
+    """サイドバーの一覧(新着で並び替え・未読数の更新用)。"""
+    member_id, err = await _require_member(request)
+    if err:
+        return err
+    return json_resp({"success": True, "items": await _build_chat_items(member_id)})
+
+
+@app.get('/api/chat/dm/{public_id}')
+async def api_chat_dm(request: Request, public_id: str):
+    """DM会話を開いたときの初期データ(相手情報・履歴)。開いた = 既読にする。"""
+    member_id, err = await _require_member(request)
+    if err:
+        return err
+    partner_res = await execute_query(
+        "SELECT id, username, public_id, icon_path FROM users WHERE public_id = ?", [public_id]
     )
     if not partner_res:
-        return error_page("そのユーザーは見つかりませんでした。", 404)
+        return json_resp({"success": False, "error": "そのユーザーは見つかりませんでした。"}, 404)
     partner = partner_res[0]
 
     (allowed, reason), conv_res = await asyncio.gather(
@@ -6132,10 +6217,9 @@ async def dm_conversation(request: Request, public_id: str):
     )
     conversation_id = conv_res[0]['id'] if conv_res else None
     messages = []
-
     if conversation_id:
         raw = await execute_query(
-            "SELECT m.id, m.sender_id, m.content, m.created_at, m.read_at, m.image_key, m.reply_to_id, "
+            "SELECT m.id, m.sender_id, m.content, m.created_at, m.image_key, m.reply_to_id, "
             "rm.content AS reply_to_content, rm.sender_id AS reply_to_sender_id, "
             "ru.username AS reply_to_username "
             "FROM dm_messages m "
@@ -6144,32 +6228,73 @@ async def dm_conversation(request: Request, public_id: str):
             "WHERE m.conversation_id = ? ORDER BY m.id DESC LIMIT ?",
             [conversation_id, DM_HISTORY_LIMIT]
         ) or []
-        messages = list(reversed(raw))
-        for m in messages:
-            m['is_mine'] = (m['sender_id'] == member_id)
-            m['created_at'] = _to_jst_string(m.get('created_at'))
-            m['reply_to'] = _dm_reply_out(m)
-            _dm_attach_image(m)
-            if m.get('content'):
-                m['content'] = re.sub(
-                    r'(https?://[^\s<>]+)',
-                    r'<a href="\1" target="_blank" rel="noopener noreferrer nofollow">\1</a>',
-                    str(m['content'])
-                )
-
+        for m in reversed(raw):
+            messages.append({
+                'id': m['id'],
+                'content': str(m.get('content') or ''),   # escape済み。URLのリンク化はクライアントで行う
+                'image_url': f"/dm/image/{m['id']}" if m.get('image_key') else None,
+                'created_at': _to_jst_string(m.get('created_at')),
+                'is_mine': m['sender_id'] == member_id,
+                'reply_to': _dm_reply_out(m),
+            })
         asyncio.create_task(execute_query(
             "UPDATE dm_messages SET read_at = datetime('now') "
             "WHERE conversation_id = ? AND sender_id != ? AND read_at IS NULL",
             [conversation_id, member_id]
         ))
+    return json_resp({
+        "success": True,
+        "conversation_id": conversation_id,
+        "partner": {"username": partner['username'], "public_id": partner['public_id'], "icon_path": partner.get('icon_path')},
+        "can_send": bool(allowed),
+        "deny_reason": reason if not allowed else "",
+        "messages": messages,
+    })
 
-    return templates.TemplateResponse(request, 'dm_conversation.html', {
-        'partner': partner,
-        'messages': messages,
-        'can_send': allowed,
-        'deny_reason': reason,
-        'report_reasons': REPORT_REASONS,
-        'unread_dm_count': unread_dm_count,
+
+@app.get('/api/chat/group/{group_id}')
+async def api_chat_group(request: Request, group_id: int):
+    """グループを開いたときの初期データ(グループ情報・メンバー・履歴)。開いた = 既読にする。"""
+    member_id, err = await _require_member(request)
+    if err:
+        return err
+    membership = await _get_group_membership(group_id, member_id)
+    if not membership:
+        return json_resp({"success": False, "removed": True,
+                          "error": "グループが見つからないか、参加していません。"}, 404)
+    is_owner = membership['owner_id'] == member_id
+
+    raw, members, addable = await asyncio.gather(
+        execute_query(
+            _GROUP_MSG_SELECT +
+            "WHERE gm.group_id = ? AND gm.id > ? ORDER BY gm.id DESC LIMIT ?",
+            [group_id, membership['join_after_id'], GROUP_HISTORY_LIMIT]
+        ),
+        _group_members(group_id),
+        execute_query(
+            _MUTUALS_SQL.format(
+                extra="AND u.id NOT IN (SELECT user_id FROM group_members WHERE group_id = ?)"
+            ),
+            [member_id, group_id]
+        ) if is_owner else asyncio.sleep(0, result=[]),
+    )
+    raw = list(reversed(raw or []))
+    messages = [_group_msg_out(r, member_id) for r in raw]
+
+    if raw and raw[-1]['id'] > membership['last_read_id']:
+        asyncio.create_task(execute_query(
+            "UPDATE group_members SET last_read_id = ? WHERE group_id = ? AND user_id = ?",
+            [raw[-1]['id'], group_id, member_id]
+        ))
+    return json_resp({
+        "success": True,
+        "group": {"id": membership['id'], "name": membership['name'], "owner_id": membership['owner_id']},
+        "is_owner": is_owner,
+        "members": [{"id": u['id'], "username": u['username'], "public_id": u['public_id'],
+                     "icon_path": u.get('icon_path')} for u in members],
+        "addable": [{"username": u['username'], "public_id": u['public_id'],
+                     "icon_path": u.get('icon_path')} for u in (addable or [])],
+        "messages": messages,
     })
 
 
@@ -7292,90 +7417,13 @@ _MUTUALS_SQL = (
 
 @app.get('/groups')
 async def group_list(request: Request):
-    if not is_member_logged_in(request):
-        return RedirectResponse(url='/login')
-    member_id = request.session.get('member_id')
-
-    groups, mutuals, unread_dm_count = await asyncio.gather(
-        execute_query(
-            "SELECT g.id, g.name, g.last_message_at, "
-            "  (SELECT COUNT(*) FROM group_members x WHERE x.group_id = g.id) AS member_count, "
-            "  (SELECT COALESCE(NULLIF(gm.content, ''), CASE WHEN gm.image_key IS NOT NULL THEN '📷 画像' END) "
-            "     FROM group_messages gm WHERE gm.group_id = g.id AND gm.id > m.join_after_id "
-            "     ORDER BY gm.id DESC LIMIT 1) AS last_content, "
-            "  (SELECT COUNT(*) FROM group_messages gm2 WHERE gm2.group_id = g.id "
-            "     AND gm2.id > m.last_read_id AND gm2.id > m.join_after_id AND gm2.sender_id != ?) AS unread_count "
-            "FROM group_members m JOIN group_chats g ON g.id = m.group_id "
-            "WHERE m.user_id = ? "
-            "ORDER BY COALESCE(g.last_message_at, g.created_at) DESC LIMIT 100",
-            [member_id, member_id]
-        ),
-        execute_query(_MUTUALS_SQL.format(extra=""), [member_id]),
-        get_unread_dm_count(request),
-    )
-    groups = groups or []
-    for g in groups:
-        # 本文は保存時にescape済み。Jinjaの自動エスケープと二重にならないよう戻して短縮する
-        text = html.unescape(str(g.get('last_content') or ''))
-        g['last_content'] = text[:40] + ('…' if len(text) > 40 else '')
-        g['last_message_at'] = _to_jst_string(g.get('last_message_at'))
-
-    return templates.TemplateResponse(request, 'groups.html', {
-        'groups': groups,
-        'mutuals': mutuals or [],
-        'unread_dm_count': unread_dm_count,
-        'max_members': GROUP_MAX_MEMBERS,
-        'name_max': GROUP_NAME_MAX,
-    })
+    # グループ一覧はDMと統合して /messages に一本化した。古いリンク・ブックマーク用の転送。
+    return RedirectResponse(url='/messages', status_code=301)
 
 
 @app.get('/groups/{group_id}')
 async def group_chat_page(request: Request, group_id: int):
-    if not is_member_logged_in(request):
-        return RedirectResponse(url='/login')
-    member_id = request.session.get('member_id')
-
-    membership = await _get_group_membership(group_id, member_id)
-    if not membership:
-        return error_page("グループが見つからないか、参加していません。", 404)
-    is_owner = membership['owner_id'] == member_id
-
-    raw, members, addable, my_public_id = await asyncio.gather(
-        execute_query(
-            _GROUP_MSG_SELECT +
-            "WHERE gm.group_id = ? AND gm.id > ? ORDER BY gm.id DESC LIMIT ?",
-            [group_id, membership['join_after_id'], GROUP_HISTORY_LIMIT]
-        ),
-        _group_members(group_id),
-        execute_query(
-            _MUTUALS_SQL.format(
-                extra="AND u.id NOT IN (SELECT user_id FROM group_members WHERE group_id = ?)"
-            ),
-            [member_id, group_id]
-        ) if is_owner else asyncio.sleep(0, result=[]),
-        get_member_public_id(request),
-    )
-    raw = list(reversed(raw or []))
-    messages = [_group_msg_out(r, member_id, linkify=True) for r in raw]
-
-    if raw and raw[-1]['id'] > membership['last_read_id']:
-        # 表示用データは組み立て済みなので、既読更新はバックグラウンドで行う
-        asyncio.create_task(execute_query(
-            "UPDATE group_members SET last_read_id = ? WHERE group_id = ? AND user_id = ?",
-            [raw[-1]['id'], group_id, member_id]
-        ))
-
-    return templates.TemplateResponse(request, 'group_chat.html', {
-        'group': membership,
-        'members': members,
-        'messages': messages,
-        'is_owner': is_owner,
-        'addable': addable or [],
-        'my_public_id': my_public_id,
-        'retracted_text': RETRACTED_TEXT,
-        'max_members': GROUP_MAX_MEMBERS,
-        'unread_dm_count': 0,
-    })
+    return await _render_messages_page(request, 'group', group_id)
 
 
 # ---------------------------------------------------------------------
