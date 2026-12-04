@@ -6095,7 +6095,7 @@ async def _build_chat_items(member_id: int) -> list:
             [member_id, member_id, member_id, member_id]
         ),
         execute_query(
-            "SELECT g.id, g.name, g.last_message_at, "
+            "SELECT g.id, g.name, g.icon_path, g.last_message_at, "
             "  COALESCE(g.last_message_at, g.created_at) AS sort_at, "
             "  (SELECT COUNT(*) FROM group_members x WHERE x.group_id = g.id) AS member_count, "
             "  (SELECT COALESCE(NULLIF(gm.content, ''), CASE WHEN gm.image_key IS NOT NULL THEN '[画像]' END) "
@@ -6132,7 +6132,7 @@ async def _build_chat_items(member_id: int) -> list:
             'key': f"group:{g['id']}",
             'id': g['id'],
             'name': g['name'],
-            'icon_path': None,
+            'icon_path': g.get('icon_path'),
             'preview': text[:40] + ('…' if len(text) > 40 else ''),
             'time': _to_jst_string(g.get('last_message_at'))[5:16] if g.get('last_message_at') else '',
             'unread_count': g.get('unread_count') or 0,
@@ -6288,7 +6288,8 @@ async def api_chat_group(request: Request, group_id: int):
         ))
     return json_resp({
         "success": True,
-        "group": {"id": membership['id'], "name": membership['name'], "owner_id": membership['owner_id']},
+        "group": {"id": membership['id'], "name": membership['name'], "owner_id": membership['owner_id'],
+                  "icon_path": membership.get('icon_path')},
         "is_owner": is_owner,
         "members": [{"id": u['id'], "username": u['username'], "public_id": u['public_id'],
                      "icon_path": u.get('icon_path')} for u in members],
@@ -7123,6 +7124,12 @@ async def _ensure_group_schema():
             await cur.close()
             if group_message_cols and 'reply_to_id' not in group_message_cols:
                 await conn.execute("ALTER TABLE group_messages ADD COLUMN reply_to_id INTEGER")
+            # グループのアイコン(R2の公開URL)。後から追加した列なので既存DBにはALTERで足す
+            cur = await conn.execute("PRAGMA table_info(group_chats)")
+            group_chat_cols = [r[1] for r in await cur.fetchall()]
+            await cur.close()
+            if group_chat_cols and 'icon_path' not in group_chat_cols:
+                await conn.execute("ALTER TABLE group_chats ADD COLUMN icon_path TEXT")
             await conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_group_messages_group ON group_messages(group_id, id)"
             )
@@ -7176,7 +7183,7 @@ async def _db_maintenance_loop():
 async def _get_group_membership(group_id: int, member_id: int):
     """member_id がグループの参加者なら、グループ情報+自分の参加情報を返す。違えば None。"""
     res = await execute_query(
-        "SELECT g.id, g.name, g.owner_id, m.join_after_id, m.last_read_id "
+        "SELECT g.id, g.name, g.owner_id, g.icon_path, m.join_after_id, m.last_read_id "
         "FROM group_chats g JOIN group_members m ON m.group_id = g.id "
         "WHERE g.id = ? AND m.user_id = ?",
         [group_id, member_id]
@@ -7669,6 +7676,88 @@ async def group_image(request: Request, message_id: int):
     )
 
 
+GROUP_ICON_PREFIX = 'group_icons/'
+
+
+async def _group_icon_broadcast(group_id: int, icon_path):
+    ids = [r['id'] for r in await _group_members(group_id)]
+    await _group_broadcast(ids, {"type": "group_updated", "group_id": group_id, "icon_path": icon_path})
+
+
+@app.post('/api/groups/{group_id}/icon')
+async def api_group_icon_set(request: Request, group_id: int):
+    """グループのアイコンを変更する(オーナーのみ)。画像はユーザーアイコンと同じ処理で正方形のWebPにする。"""
+    member_id, err = await _require_member(request)
+    if err:
+        return err
+    membership = await _get_group_membership(group_id, member_id)
+    if not membership:
+        return json_resp({"success": False, "error": "このグループには参加していません。"}, 403)
+    if membership['owner_id'] != member_id:
+        return json_resp({"success": False, "error": "アイコンを変更できるのはグループの作成者(オーナー)だけです。"}, 403)
+
+    form = await request.form()
+    upload = form.get('icon')
+    if upload is None or not getattr(upload, 'filename', ''):
+        return json_resp({"success": False, "error": "画像を選んでください。"}, 400)
+    ext = os.path.splitext(secure_filename(upload.filename))[1].lower()
+    if ext not in ALLOWED_AVATAR_EXTENSIONS or upload.content_type not in ALLOWED_AVATAR_CONTENT_TYPES:
+        return json_resp({"success": False, "error": "画像は jpg / png / webp / gif のみ使えます。"}, 400)
+    contents = await upload.read()
+    if len(contents) > MAX_AVATAR_SIZE_BYTES:
+        return json_resp({"success": False, "error": "画像は3MB以下にしてください。"}, 400)
+
+    try:
+        webp_bytes = await security_guard.run_image_job(process_avatar_image, contents)
+    except security_guard.ImageBusy:
+        return json_resp({"success": False, "error": "画像の処理が混み合っています。少し待ってからお試しください。"}, 503)
+    except (ValueError, Image.DecompressionBombError):
+        return json_resp({"success": False, "error": "画像を読み込めませんでした。別の画像でお試しください。"}, 400)
+    except Exception as e:
+        print(f"グループアイコン画像処理エラー: {e}")
+        return json_resp({"success": False, "error": "画像の処理に失敗しました。"}, 500)
+
+    key = f"{GROUP_ICON_PREFIX}{group_id}_{uuid.uuid4().hex}.webp"
+    try:
+        await run_in_threadpool(
+            s3_client.put_object,
+            Bucket=R2_BUCKET_NAME, Key=key, Body=webp_bytes, ContentType='image/webp',
+            CacheControl='public, max-age=31536000, immutable',
+        )
+        icon_path = f"{R2_PUBLIC_URL.rstrip('/')}/{key}"
+        await execute_query("UPDATE group_chats SET icon_path = ? WHERE id = ?", [icon_path, group_id])
+    except Exception as e:
+        print(f"グループアイコン保存エラー: {e}")
+        return json_resp({"success": False, "error": "アップロードに失敗しました。"}, 500)
+
+    await _delete_r2_key(_r2_key_from_url(membership.get('icon_path')))   # 古い画像は消す
+    try:
+        await _group_icon_broadcast(group_id, icon_path)
+    except Exception as e:
+        print(f"グループアイコン変更の通知エラー: {e}")
+    return json_resp({"success": True, "icon_path": icon_path})
+
+
+@app.post('/api/groups/{group_id}/icon/remove')
+async def api_group_icon_remove(request: Request, group_id: int):
+    """グループのアイコンを元に戻す(オーナーのみ)。"""
+    member_id, err = await _require_member(request)
+    if err:
+        return err
+    membership = await _get_group_membership(group_id, member_id)
+    if not membership:
+        return json_resp({"success": False, "error": "このグループには参加していません。"}, 403)
+    if membership['owner_id'] != member_id:
+        return json_resp({"success": False, "error": "アイコンを変更できるのはグループの作成者(オーナー)だけです。"}, 403)
+    await execute_query("UPDATE group_chats SET icon_path = NULL WHERE id = ?", [group_id])
+    await _delete_r2_key(_r2_key_from_url(membership.get('icon_path')))
+    try:
+        await _group_icon_broadcast(group_id, None)
+    except Exception as e:
+        print(f"グループアイコン変更の通知エラー: {e}")
+    return json_resp({"success": True, "icon_path": None})
+
+
 @app.post('/api/groups/{group_id}/members')
 async def api_group_add_members(request: Request, group_id: int):
     """メンバー追加(オーナーのみ)。追加できるのはオーナーと相互フォローでブロック関係のない人。"""
@@ -7745,6 +7834,7 @@ async def api_group_leave(request: Request, group_id: int):
         if ok:
             for k in keys:
                 await _delete_r2_key(k)
+            await _delete_r2_key(_r2_key_from_url(membership.get('icon_path')))
     else:
         new_owner = others[0] if membership['owner_id'] == member_id else None
         ok, _ = await _group_leave_tx(group_id, member_id, new_owner_id=new_owner)
@@ -7774,6 +7864,7 @@ async def api_group_delete(request: Request, group_id: int):
             await _delete_r2_key(k)
         except Exception as e:
             print(f"グループ削除時の画像削除エラー: {e}")
+    await _delete_r2_key(_r2_key_from_url(membership.get('icon_path')))
     for uid in other_ids:
         try:
             await dm_manager.send_to_user(uid, {"type": "group_deleted", "group_id": group_id})
