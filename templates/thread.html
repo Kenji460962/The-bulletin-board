@@ -66,6 +66,12 @@
                 var fs = parseFloat(localStorage.getItem('talk_ch_font_scale'));
                 if (fs >= 0.7 && fs <= 1.6) document.documentElement.style.setProperty('--fs-scale', fs);
             } catch (e) {}
+            // レスの表示方式: ウィジェット(各レスをカード表示。標準) / クラシック(枠なしのフラット表示)
+            try {
+                if (localStorage.getItem('talk_ch_thread_style') === 'classic') {
+                    document.documentElement.setAttribute('data-thread-style', 'classic');
+                }
+            } catch (e) {}
         })();
     </script>
 
@@ -571,6 +577,32 @@
     </style>
 <link rel="stylesheet" href="/static/season.css?v=20261126a">
 <script src="/static/season.js?v=20261126a"></script>
+
+    <style>
+        /* ============================================================
+           レスの表示方式「クラシック」(設定 > スレッドの表示)
+           ウィジェット(カード)の枠・背景・アバターをなくし、
+           昔の掲示板のように細い罫線だけで区切って詰めて表示する。
+           ============================================================ */
+        html[data-thread-style="classic"] .posts-container { padding-top: 8px !important; }
+        html[data-thread-style="classic"] .posts-container .post-item {
+            background: transparent !important;
+            -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+            border: none; border-bottom: 1px solid var(--border-color);
+            border-radius: 0; margin: 0; padding: 7px 2px 9px;
+        }
+        html[data-thread-style="classic"] .post-meta { margin-bottom: 1px; gap: 6px; font-size: calc(12px * var(--fs-scale, 1)); }
+        html[data-thread-style="classic"] .post-avatar { display: none; }
+        html[data-thread-style="classic"] .post-content { margin: 2px 0 0 1.4em; line-height: 1.45; }
+        html[data-thread-style="classic"] .post-image { margin-left: 1.4em; max-width: 220px; max-height: 220px; border-radius: 2px; }
+        {% if market_equipped and market_equipped.wallpaper and market_equipped.wallpaper.image_url %}
+        /* 壁紙を使っているときは、文字が読めるよう各レスの下にうっすら下地を敷く */
+        html[data-thread-style="classic"] .posts-container .post-item {
+            background: color-mix(in srgb, var(--panel-bg) 45%, transparent) !important;
+            -webkit-backdrop-filter: blur(3px) !important; backdrop-filter: blur(3px) !important;
+        }
+        {% endif %}
+    </style>
 </head>
 <body>
 
@@ -1825,6 +1857,14 @@
         keepScroll(function () { rootEl.style.setProperty('--fs-scale', String(v)); });
         try { localStorage.setItem('talk_ch_font_scale', String(v)); } catch (e) {}
     }
+    function curPostStyle() { return rootEl.getAttribute('data-thread-style') === 'classic' ? 'classic' : 'widget'; }
+    function setPostStyle(v) {
+        keepScroll(function () {
+            if (v === 'classic') rootEl.setAttribute('data-thread-style', 'classic');
+            else rootEl.removeAttribute('data-thread-style');
+        });
+        try { localStorage.setItem('talk_ch_thread_style', v === 'classic' ? 'classic' : 'widget'); } catch (e) {}
+    }
     function segGroup(label, choices, onPick) {
         var wrap = document.createElement('div');
         var lab = document.createElement('div');
@@ -1863,6 +1903,11 @@
         box.appendChild(segGroup('文字の大きさ', FONT_STEPS.map(function (f) {
             return { text: f[0], value: f[1], on: Math.abs(f[1] - sc) < 0.001 };
         }), setScale));
+        var ps = curPostStyle();
+        box.appendChild(segGroup('レスの表示', [
+            { text: 'ウィジェット', value: 'widget', on: ps === 'widget' },
+            { text: 'クラシック', value: 'classic', on: ps === 'classic' }
+        ], setPostStyle));
         return box;
     }
 
