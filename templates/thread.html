@@ -31,7 +31,7 @@
 
 
     
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
     
     <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-3410577348918125" crossorigin="anonymous"></script>
     
@@ -631,6 +631,131 @@
             -webkit-backdrop-filter: blur(3px) !important; backdrop-filter: blur(3px) !important;
         }
         {% endif %}
+    </style>
+
+    <style>
+        /* ============================================================
+           全体の読みやすさ調整(文字・余白・コントラスト・操作時の見え方)
+           レイアウト(位置・高さ)は変えず、見た目だけを整えている。
+           ============================================================ */
+        html, body {
+            font-family: 'Inter', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', 'Yu Gothic UI', Meiryo, sans-serif !important;
+            -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
+            -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
+            text-rendering: optimizeLegibility;
+        }
+        /* ライトテーマは補助文字が薄かったので、少し濃くする */
+        html[data-theme="light"] { --text-muted: #526077; }
+        html[data-theme="light"] .post-anchor { color: #be123c; }
+
+        /* ヘッダー */
+        .header-area { box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12); }
+        .header-area a { text-underline-offset: 3px; }
+
+        /* ウィジェット表示(カード)のレス */
+        html:not([data-thread-style="classic"]) .posts-container .post-item {
+            margin-bottom: 12px; padding: 12px 16px 14px; border-radius: 10px;
+        }
+        html:not([data-thread-style="classic"]) .post-meta { gap: 4px 8px; margin-bottom: 6px; }
+        html:not([data-thread-style="classic"]) .post-avatar { width: 28px; height: 28px; font-size: 12px; }
+        html:not([data-thread-style="classic"]) .post-content { margin: 4px 0 0; line-height: 1.7; }
+        html:not([data-thread-style="classic"]) .post-image { margin-top: 10px; }
+
+        /* 共通: 名前をやや太く、日時とIDを控えめに */
+        .post-name { font-weight: 600; }
+        .post-meta > span:not([class]) { font-size: .92em; }
+        .post-meta .more-btn { line-height: 1.4; }
+
+        /* 引用(>>番号)で飛んだレスを分かりやすく */
+        .post-item:target { outline: 2px solid var(--accent-color); outline-offset: -2px; }
+
+        /* キーボード操作・タップ時の枠 */
+        button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
+            outline: 2px solid var(--accent-color); outline-offset: 2px;
+        }
+        .footer-area input[type="text"]:focus, .footer-area textarea:focus { border-color: var(--accent-color); }
+
+        /* レス一覧のスクロールバーを細く */
+        .posts-container { scrollbar-width: thin; scrollbar-color: var(--border-color) transparent; }
+        .posts-container::-webkit-scrollbar { width: 8px; }
+        .posts-container::-webkit-scrollbar-thumb { background: var(--border-color); border-radius: 4px; }
+        .posts-container::-webkit-scrollbar-track { background: transparent; }
+
+        @media (prefers-reduced-motion: reduce) {
+            .posts-container { scroll-behavior: auto !important; }
+        }
+
+        /* ============================================================
+           使いやすさ: タップしやすさ・>>番号のプレビュー
+           ============================================================ */
+        a, button, .post-num { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+        .post-num { cursor: pointer; }
+        @media (pointer: coarse) {
+            .post-num { padding: 6px 8px; margin: -6px -4px; }
+            .post-meta .more-btn { min-width: 40px; min-height: 34px; }
+            .post-anchor { padding: 4px 2px; }
+        }
+        .anchor-pop {
+            position: fixed; z-index: 300; pointer-events: none;
+            width: max-content; max-width: min(560px, calc(100vw - 16px)); max-height: 42vh; overflow: hidden;
+            background: var(--panel-bg); border: 1px solid var(--border-color); border-radius: 10px;
+            box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+        }
+        .anchor-pop .post-item { margin: 0 !important; background: var(--panel-bg) !important; border: none !important; }
+        .anchor-pop .post-image { max-height: 120px; max-width: 200px; }
+
+        /* ============================================================
+           スマホ幅(767px以下)のレイアウト
+           ヘッダー・レス一覧・書き込み欄を「縦に積む」方式にして、
+           ヘッダーが2行になっても本文に重ならず、キーボードが出ても書き込み欄が隠れにくくする。
+           ============================================================ */
+        @media (max-width: 767px) {
+            html, body { height: 100vh !important; height: 100dvh !important; }
+            body { display: flex !important; flex-direction: column !important; }
+
+            .header-area {
+                position: relative !important; flex: 0 0 auto;
+                min-height: 0 !important; height: auto !important;
+                padding: calc(6px + env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) 6px max(12px, env(safe-area-inset-left, 0px)) !important;
+            }
+            .posts-container {
+                position: relative !important; top: auto !important; bottom: auto !important; left: auto !important; right: auto !important;
+                width: auto !important; flex: 1 1 0; min-height: 0;
+                padding: 12px max(12px, env(safe-area-inset-right, 0px)) 20px max(12px, env(safe-area-inset-left, 0px)) !important;
+                -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+            }
+            .footer-area {
+                position: relative !important; bottom: auto !important; left: auto !important; right: auto !important;
+                width: auto !important; height: auto !important; flex: 0 0 auto;
+                padding: 8px max(12px, env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px)) !important;
+                gap: 6px;
+            }
+            .footer-area textarea { min-height: 56px; }
+            /* 文字を打っている間は広告をたたんで、レスが読める高さを確保する */
+            .footer-area:focus-within .ad-item-sp { display: none; }
+
+            #scroll-to-bottom-btn {
+                bottom: calc(var(--footer-h, 165px) + 14px) !important; right: 14px !important;
+                width: 44px !important; height: 44px !important;
+            }
+            /* 横にはみ出しやすいもの */
+            .posts-container img, .posts-container video { max-width: 100%; height: auto; }
+            .post-content { overflow-wrap: anywhere; }
+            .header-sub-row, .header-area > div { min-width: 0; }
+
+            /* クラシック表示: 「⋯」が改行されて空白の行ができないよう、右上に固定する */
+            html[data-thread-style="classic"] .posts-container .post-item { position: relative; }
+            html[data-thread-style="classic"] .post-meta { padding-right: 38px; }
+            html[data-thread-style="classic"] .post-meta .more-btn {
+                position: absolute; top: 6px; right: 0; margin: 0 !important;
+            }
+        }
+
+        /* 入力欄の文字は16px以上にする(iPhoneは16px未満の入力欄をタップすると画面を勝手に拡大する。種類を問わず全部が対象) */
+        @media (max-width: 900px), (pointer: coarse) {
+            input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="color"]),
+            textarea, select { font-size: 16px !important; }
+        }
     </style>
 </head>
 <body>
@@ -2168,5 +2293,126 @@ window.MY_PUBLIC_ID = {{ ((current_member.public_id if current_member else '') o
 })();
 </script>
 {% endif %}
+<script>
+(function () {
+    var form = document.getElementById('bbsForm');
+    var ta = form ? form.querySelector('textarea[name="content"]') : null;
+
+    // ---- 引用: カーソル位置に入れる / 改行を整える / 続けて入力しやすいようカーソルを末尾へ ----
+    window.quoteReply = function (num) {
+        if (!ta) return;
+        var v = ta.value;
+        var focused = (document.activeElement === ta);
+        var s = focused ? ta.selectionStart : v.length;
+        var e = focused ? ta.selectionEnd : v.length;
+        var before = v.slice(0, s), after = v.slice(e);
+        var tag = '>>' + num + '\n';
+        if (before && !/\n$/.test(before)) tag = '\n' + tag;
+        ta.value = before + tag + after;
+        var pos = (before + tag).length;
+        ta.focus();
+        try { ta.setSelectionRange(pos, pos); } catch (err) {}
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+
+    // ---- 下書きの自動保存(誤って閉じる・再読み込みしても、書きかけが残る) ----
+    if (ta) {
+        var KEY = 'talk_ch_draft:' + location.pathname;
+        var timer = null;
+        function saveDraft() {
+            try {
+                if (ta.value) localStorage.setItem(KEY, JSON.stringify({ t: Date.now(), v: ta.value }));
+                else localStorage.removeItem(KEY);
+            } catch (err) {}
+        }
+        try {
+            var raw = localStorage.getItem(KEY);
+            if (raw && !ta.value) {
+                var d = JSON.parse(raw);
+                if (d && d.v && Date.now() - d.t < 3 * 24 * 3600 * 1000) ta.value = d.v;
+                else localStorage.removeItem(KEY);
+            }
+        } catch (err) {}
+        ta.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(saveDraft, 300); });
+        // 投稿に成功すると呼ばれる関数を包んで、下書きを消す
+        var origReset = window.resetReplyImage;
+        window.resetReplyImage = function () {
+            clearTimeout(timer);
+            try { localStorage.removeItem(KEY); } catch (err) {}
+            if (origReset) return origReset.apply(this, arguments);
+        };
+    }
+
+    // ---- >>番号にマウスを乗せると、そのレスをその場で表示 ----
+    var canHover = window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+    var pop = null, showTimer = null;
+    function hidePop() {
+        clearTimeout(showTimer);
+        if (pop) { pop.remove(); pop = null; }
+    }
+    function showPop(a) {
+        var m = (a.textContent || '').match(/(\d+)/);
+        if (!m) return;
+        var src = document.getElementById('post-' + m[1]);
+        if (!src) return;
+        hidePop();
+        var clone = src.cloneNode(true);
+        clone.removeAttribute('id');
+        clone.removeAttribute('data-reply-id');
+        clone.querySelectorAll('[id]').forEach(function (n) { n.removeAttribute('id'); });
+        clone.querySelectorAll('.more-btn').forEach(function (n) { n.remove(); });
+        pop = document.createElement('div');
+        pop.className = 'anchor-pop';
+        pop.setAttribute('role', 'tooltip');
+        pop.appendChild(clone);
+        document.body.appendChild(pop);
+        var r = a.getBoundingClientRect(), pr = pop.getBoundingClientRect();
+        var left = Math.max(8, Math.min(r.left, window.innerWidth - pr.width - 8));
+        var top = r.bottom + 6;
+        if (top + pr.height > window.innerHeight - 8) top = Math.max(8, r.top - pr.height - 6);
+        pop.style.left = left + 'px';
+        pop.style.top = top + 'px';
+    }
+    document.addEventListener('mouseover', function (e) {
+        var t = e.target;
+        if (!t || !t.closest) return;
+        var n = t.closest('.post-num');
+        if (n && !n.title) n.title = 'クリックで引用';
+        if (!canHover) return;
+        var a = t.closest('.post-anchor');
+        if (a) { clearTimeout(showTimer); showTimer = setTimeout(function () { showPop(a); }, 180); }
+    });
+    document.addEventListener('mouseout', function (e) {
+        var t = e.target;
+        if (t && t.closest && t.closest('.post-anchor')) hidePop();
+    });
+    document.addEventListener('mousedown', hidePop);
+    document.addEventListener('scroll', hidePop, true);
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') hidePop(); });
+})();
+</script>
+<script>
+(function () {
+    // スマホ: 書き込み欄の高さをCSS変数に入れて、「↓」ボタンの位置を合わせる。
+    // 画面の高さが変わった(キーボード・向きの変化)ときも、最下部を見ていたなら最下部に留める。
+    var footer = document.querySelector('.footer-area');
+    var c = document.getElementById('postsContainer');
+    if (!footer || !c) return;
+    var mq = window.matchMedia ? window.matchMedia('(max-width: 767px)') : { matches: false };
+    var atBottom = true;
+    function near() { return c.scrollHeight - c.scrollTop - c.clientHeight < 80; }
+    c.addEventListener('scroll', function () { atBottom = near(); }, { passive: true });
+    function setH() { document.documentElement.style.setProperty('--footer-h', footer.offsetHeight + 'px'); }
+    function stick() {
+        if (mq.matches && atBottom) c.scrollTo({ top: c.scrollHeight, behavior: 'instant' });
+    }
+    setH();
+    if ('ResizeObserver' in window) {
+        new ResizeObserver(function () { setH(); stick(); }).observe(footer);
+        new ResizeObserver(stick).observe(c);
+    }
+    window.addEventListener('resize', function () { setH(); stick(); });
+})();
+</script>
 </body>
 </html>
