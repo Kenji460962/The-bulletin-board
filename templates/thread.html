@@ -756,6 +756,28 @@
             input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="color"]),
             textarea, select { font-size: 16px !important; }
         }
+
+        /* ============================================================
+           >>番号 や 検索結果でジャンプしたレスを目立たせる(クラシック・ウィジェットどちらでも同じ見え方)
+           ============================================================ */
+        .post-item.jump-hl {
+            position: relative;
+            box-shadow: inset 4px 0 0 var(--accent-color), 0 0 0 2px var(--accent-color);
+            animation: jump-hl-ring 2.6s ease-out forwards;
+        }
+        .post-item.jump-hl::after {
+            content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+            background: var(--accent-color);
+            animation: jump-hl-fill 2.6s ease-out forwards;
+        }
+        @keyframes jump-hl-fill { 0%, 55% { opacity: .22; } 100% { opacity: 0; } }
+        @keyframes jump-hl-ring {
+            0%, 55% { box-shadow: inset 4px 0 0 var(--accent-color), 0 0 0 2px var(--accent-color); }
+            100%    { box-shadow: inset 4px 0 0 transparent, 0 0 0 2px transparent; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .post-item.jump-hl, .post-item.jump-hl::after { animation-duration: 0.01s; }
+        }
     </style>
 </head>
 <body>
@@ -1528,8 +1550,7 @@
                 const target = find();
                 if (!target) { alert('このレスを表示できませんでした。'); return; }
                 target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                target.style.background = 'rgba(56, 189, 248, 0.2)';
-                setTimeout(() => { target.style.background = ''; }, 1800);
+                flashPost(target);
             }
 
             function closePanel() { if (panel) panel.hidden = true; }
@@ -1736,6 +1757,7 @@
             if (target) {
                 setTimeout(() => {
                     target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    if (target.classList && target.classList.contains('post-item')) flashPost(target);
                 }, 150);
             }
         }
@@ -1747,9 +1769,18 @@
         const target = document.getElementById(`post-${num}`);
         if (target) {
             target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            target.style.background = 'rgba(56, 189, 248, 0.2)';
-            setTimeout(() => { target.style.background = ''; }, 1500);
+            flashPost(target);
         }
+    }
+
+    // ジャンプしたレスを目立たせる(クラシック表示でも見えるよう、背景の直接指定ではなくクラスで出す)
+    function flashPost(el) {
+        if (!el) return;
+        el.classList.remove('jump-hl');
+        void el.offsetWidth;            // 連続で押しても毎回アニメーションし直す
+        el.classList.add('jump-hl');
+        clearTimeout(el._jumpHlTimer);
+        el._jumpHlTimer = setTimeout(() => el.classList.remove('jump-hl'), 2600);
     }
 
     function quoteReply(num) {
