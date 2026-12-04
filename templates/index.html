@@ -32,7 +32,7 @@
     
 
     <!--スマホ対応-->
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -1180,6 +1180,49 @@
         /* ---- スマホ幅：フッターも縦積みにして読みやすく ---- */
         @media (max-width: 560px) {
             .site-footer { flex-direction: column; align-items: flex-start; gap: 10px; }
+        }
+
+        /* ---- スマホ幅: 横にはみ出さないようにする ----
+           .app-shell は align-items:flex-start のままだと、縦積みにしたとき右側(main-wrap)の幅が
+           「中身の一番長い1行」に引きずられて画面より広くなる。幅を画面いっぱいに固定する。 */
+        @media (max-width: 900px) {
+            .app-shell { align-items: stretch; }
+            .main-wrap {
+                width: 100%; max-width: 100%;
+                padding-bottom: calc(40px + env(safe-area-inset-bottom, 0px));
+                padding-left: max(14px, env(safe-area-inset-left, 0px));
+                padding-right: max(14px, env(safe-area-inset-right, 0px));
+            }
+            .content-cols, .main-col, .glass-panel { min-width: 0; max-width: 100%; }
+
+            /* メニューは画面の高さぴったりに(アドレスバーで下が切れないように) */
+            .sidebar { height: 100vh; height: 100dvh; padding-bottom: env(safe-area-inset-bottom, 0px); }
+
+            /* スレ一覧: タイトルは最大2行まで折り返して表示(1行だと右に突き抜ける) */
+            .thread-card { align-items: stretch; }
+            .thread-card-main { width: 100%; }
+            .thread-link {
+                white-space: normal; display: -webkit-box;
+                -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+                overflow-wrap: anywhere;
+            }
+            .popular-title { overflow-wrap: anywhere; }
+
+            /* Welcome部: カウントダウンが横に押し込まれて1文字ずつ折り返さないよう、下の段に回す */
+            .lobby-hero-head { flex-wrap: wrap; gap: 10px 16px; }
+            .lobby-hero-text { flex: 1 1 100%; min-width: 0; }
+
+            /* 指で押しやすいように */
+            .hamburger-btn { width: 44px; height: 44px; }
+            .filter-pill { padding-top: 7px; padding-bottom: 7px; }
+            .fav-star { padding: 6px 8px; }
+        }
+
+        /* ---- スマホ・タブレット: 入力欄の文字は16px以上にする ----
+           iPhoneは16px未満の入力欄をタップすると画面を勝手に拡大するため(種類を問わず全部の入力欄が対象)。 */
+        @media (max-width: 900px), (pointer: coarse) {
+            input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="color"]),
+            textarea, select { font-size: max(16px, calc(15px * var(--fs-scale, 1))) !important; }
         }
 
         /* ---- DM着信トースト ---- */
