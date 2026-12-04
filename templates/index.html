@@ -2021,6 +2021,13 @@
                                 </div>
                             </div>
                             <div class="settings-row">
+                                <div class="settings-label">スレッドの表示</div>
+                                <div class="seg" role="group" aria-label="スレッドの表示">
+                                    <button type="button" class="seg-btn" data-threadstyle-choice="widget">ウィジェット</button>
+                                    <button type="button" class="seg-btn" data-threadstyle-choice="classic">クラシック</button>
+                                </div>
+                            </div>
+                            <div class="settings-row">
                                 <div class="settings-label">メッセージ画面</div>
                                 <div class="seg" role="group" aria-label="メッセージ画面">
                                     <button type="button" class="seg-btn" data-chatstyle-choice="discord">標準</button>
@@ -2028,7 +2035,7 @@
                                 </div>
                             </div>
                             <div class="settings-preview">プレビュー：この大きさで文字が表示されます。The quick brown fox 0123456789</div>
-                            <p class="settings-note">テーマ・文字の大きさ・メッセージ画面の表示は、この端末のブラウザに保存されます（テーマと文字の大きさはスレ画面にも反映されます）。</p>
+                            <p class="settings-note">テーマ・文字の大きさ・スレッドとメッセージ画面の表示は、この端末のブラウザに保存されます（テーマ・文字の大きさ・スレッドの表示はスレ画面にも反映されます）。</p>
 
                             <h3 class="settings-heading">アカウント</h3>
                             {% if current_member %}
@@ -2414,6 +2421,10 @@
             document.querySelectorAll('[data-theme-choice]').forEach(function(b) {
                 mark(b, (b.getAttribute('data-theme-choice') === 'dark') === dark);
             });
+            var ts = currentThreadStyle();
+            document.querySelectorAll('[data-threadstyle-choice]').forEach(function(b) {
+                mark(b, b.getAttribute('data-threadstyle-choice') === ts);
+            });
             var cs = currentChatStyle();
             document.querySelectorAll('[data-chatstyle-choice]').forEach(function(b) {
                 mark(b, b.getAttribute('data-chatstyle-choice') === cs);
@@ -2422,6 +2433,13 @@
             document.querySelectorAll('[data-font-choice]').forEach(function(b) {
                 mark(b, Math.abs(parseFloat(b.getAttribute('data-font-choice')) - sc) < 0.001);
             });
+        }
+        function currentThreadStyle() {
+            try { return localStorage.getItem('talk_ch_thread_style') === 'classic' ? 'classic' : 'widget'; } catch (e) { return 'widget'; }
+        }
+        function setThreadStyle(v) {
+            try { localStorage.setItem('talk_ch_thread_style', v === 'classic' ? 'classic' : 'widget'); } catch (e) {}
+            refresh();
         }
         function currentChatStyle() {
             try { return localStorage.getItem('talk_ch_chat_style') === 'line' ? 'line' : 'discord'; } catch (e) { return 'discord'; }
@@ -2449,7 +2467,9 @@
             var f = e.target.closest('[data-font-choice]');
             if (f) { setScale(parseFloat(f.getAttribute('data-font-choice'))); return; }
             var c = e.target.closest('[data-chatstyle-choice]');
-            if (c) { setChatStyle(c.getAttribute('data-chatstyle-choice')); }
+            if (c) { setChatStyle(c.getAttribute('data-chatstyle-choice')); return; }
+            var th = e.target.closest('[data-threadstyle-choice]');
+            if (th) { setThreadStyle(th.getAttribute('data-threadstyle-choice')); }
         });
         // /?tab=settings で設定タブを直接開けるようにする
         window.addEventListener('load', function() {
