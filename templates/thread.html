@@ -762,7 +762,7 @@
            ============================================================ */
         .post-item.jump-hl {
             position: relative;
-            box-shadow: inset 4px 0 0 var(--accent-color), 0 0 0 2px var(--accent-color);
+            box-shadow: 0 0 0 2px var(--accent-color);
             animation: jump-hl-ring 2.6s ease-out forwards;
         }
         .post-item.jump-hl::after {
@@ -772,8 +772,8 @@
         }
         @keyframes jump-hl-fill { 0%, 55% { opacity: .22; } 100% { opacity: 0; } }
         @keyframes jump-hl-ring {
-            0%, 55% { box-shadow: inset 4px 0 0 var(--accent-color), 0 0 0 2px var(--accent-color); }
-            100%    { box-shadow: inset 4px 0 0 transparent, 0 0 0 2px transparent; }
+            0%, 55% { box-shadow: 0 0 0 2px var(--accent-color); }
+            100%    { box-shadow: 0 0 0 2px transparent; }
         }
         @media (prefers-reduced-motion: reduce) {
             .post-item.jump-hl, .post-item.jump-hl::after { animation-duration: 0.01s; }
