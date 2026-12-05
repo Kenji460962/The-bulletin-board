@@ -27,6 +27,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from dotenv import load_dotenv
 from markupsafe import Markup, escape
 import io
+import struct
 from PIL import Image, ImageOps
 import flood_guard      # 書き込みの行動・内容の監視(連投・コピペ・AI連投・WebSocket接続数)
 import security_guard   # DoS・画像砲対策(巨大リクエスト拒否 / IP別レート制限 / 安全な画像オープン)
@@ -216,6 +217,29 @@ async def _ensure_dm_image_schema():
         print(f"dm_messagesスキーマ更新エラー: {e}")
 
 
+async def _ensure_dm_image_guard_schema():
+    """DM画像の送信回数の記録(dm_image_uploads)と、管理者用の緊急スイッチ(admin_switches)を用意する(冪等)。
+    どちらも新規テーブルで、既存テーブルには触れない。時刻はすべてUTC(datetime('now'))。"""
+    conn = await _get_db_conn()
+    try:
+        await conn.execute(
+            "CREATE TABLE IF NOT EXISTS dm_image_uploads ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, member_id INTEGER NOT NULL, "
+            "created_at TEXT NOT NULL DEFAULT (datetime('now')))"
+        )
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_dm_image_uploads_member ON dm_image_uploads(member_id, created_at)"
+        )
+        await conn.execute(
+            "CREATE TABLE IF NOT EXISTS admin_switches ("
+            "switch_key TEXT PRIMARY KEY, is_on INTEGER NOT NULL DEFAULT 0, reason TEXT, "
+            "updated_by TEXT, updated_at TEXT DEFAULT (datetime('now')))"
+        )
+        await conn.commit()
+    except Exception as e:
+        print(f"DM画像制限スキーマ準備エラー: {e}")
+
+
 async def _ensure_ban_schema():
     """強力BAN用に banned_tokens テーブルと replies.visitor_token 列を用意する(冪等)。"""
     conn = await _get_db_conn()
@@ -325,6 +349,7 @@ async def _startup_redis():
     await _get_db_conn()
     await _ensure_adgem_schema()
     await _ensure_dm_image_schema()
+    await _ensure_dm_image_guard_schema()
     await _ensure_ban_schema()
     await game_service.ensure_schemas()
     await _ensure_group_schema()
@@ -1436,6 +1461,141 @@ def process_reply_image(raw_bytes: bytes, orig_ext: str) -> tuple[bytes, str]:
     buf = io.BytesIO()
     img.save(buf, format='WEBP', quality=REPLY_IMAGE_WEBP_QUALITY, method=4)
     return buf.getvalue(), '.webp'
+
+
+DM_GIF_MAX_FRAMES = 50                     # DM画像(GIF)のフレーム数の上限
+DM_GIF_MAX_TOTAL_PIXELS = 100_000_000      # DM画像(GIF)の「縦×横×フレーム数」の上限
+DM_STORED_WEBP_MAX_BYTES = 2 * 1024 * 1024  # R2に保存するWebPのサイズ上限
+# WebP化で上限を超えたときに順に試す(長辺, 品質)。同じ長辺のときはリサイズをやり直さない
+DM_WEBP_ATTEMPTS = (
+    (REPLY_IMAGE_MAX_DIMENSION, REPLY_IMAGE_WEBP_QUALITY),
+    (REPLY_IMAGE_MAX_DIMENSION, 70),
+    (1280, 60),
+    (1024, 50),
+)
+
+
+def _dm_sniff_image_kind(raw: bytes):
+    """先頭バイトから実際の形式を判定する(拡張子・Content-Typeは信用しない)。対応外は None。"""
+    if raw[:3] == b'\xff\xd8\xff':
+        return 'jpeg'
+    if raw[:8] == b'\x89PNG\r\n\x1a\n':
+        return 'png'
+    if raw[:6] in (b'GIF87a', b'GIF89a'):
+        return 'gif'
+    if raw[:4] == b'RIFF' and raw[8:12] == b'WEBP':
+        return 'webp'
+    return None
+
+
+def _scan_gif_frames(raw: bytes) -> int:
+    """GIFのブロック構造だけをたどってフレーム数を数える(画素のデコードはしない)。
+    Pillowのn_frames / is_animatedは、数えたあとに先頭フレームへ巻き戻すため
+    先に load() 済みの先頭フレームを捨てて再デコードになる。ここでは Pillow を使わずバイト列だけを読み、
+    上限を超えた時点で打ち切る。上限超過は ValueError('gif_too_many_frames' / 'gif_too_many_pixels')、
+    構造が壊れていれば ValueError('invalid_image')。"""
+    n = len(raw)
+    if n < 13:
+        raise ValueError("invalid_image")
+    canvas_w, canvas_h = struct.unpack_from('<HH', raw, 6)
+    canvas_area = canvas_w * canvas_h
+    packed = raw[10]
+    pos = 13
+    if packed & 0x80:
+        pos += 3 * (1 << ((packed & 7) + 1))      # グローバルカラーテーブル
+
+    def skip_sub_blocks(p: int) -> int:
+        while True:
+            if p >= n:
+                raise ValueError("invalid_image")
+            size = raw[p]
+            p += 1 + size
+            if size == 0:
+                return p
+            if p > n:
+                raise ValueError("invalid_image")
+
+    frames = 0
+    total_pixels = 0
+    while pos < n:
+        block = raw[pos]
+        if block == 0x3B:                          # 終端
+            break
+        if block == 0x21:                          # 拡張ブロック(ラベル1バイト + サブブロック列)
+            pos = skip_sub_blocks(pos + 2)
+        elif block == 0x2C:                        # 画像ブロック
+            if pos + 10 > n:
+                raise ValueError("invalid_image")
+            frame_w, frame_h = struct.unpack_from('<HH', raw, pos + 5)
+            local_packed = raw[pos + 9]
+            pos += 10
+            if local_packed & 0x80:
+                pos += 3 * (1 << ((local_packed & 7) + 1))   # ローカルカラーテーブル
+            pos = skip_sub_blocks(pos + 1)         # LZW最小コードサイズ(1バイト) + 画素データ
+            frames += 1
+            if frames > DM_GIF_MAX_FRAMES:
+                raise ValueError("gif_too_many_frames")
+            total_pixels += max(canvas_area, frame_w * frame_h)
+            if total_pixels > DM_GIF_MAX_TOTAL_PIXELS:
+                raise ValueError("gif_too_many_pixels")
+        else:
+            raise ValueError("invalid_image")
+    if frames == 0:
+        raise ValueError("invalid_image")
+    return frames
+
+
+def process_dm_image(raw_bytes: bytes) -> tuple[bytes, str]:
+    """DM・グループの添付画像をR2に置く前に検査・軽量化する。(bytes, 拡張子) を返す。
+    ・形式は先頭バイトで判定する
+    ・GIFは先にブロック構造だけを調べ(デコードなし)、フレーム数・総ピクセル数の上限を超えるものは
+      Pillowで開く前に弾く
+    ・複数フレームのGIFだけはそのまま保存する(動きが失われるため)。それ以外はWebPの静止画に変換する
+      (アニメWebP・APNGも先頭フレームのみ)
+    ・WebPが上限を超えるときは、すでにデコード済みの画素から長辺・品質を下げて作り直す(再デコードはしない)
+    ・どの経路でも画素のデコードは先頭フレームの1回だけ
+    不正・非対応・上限超過は ValueError(理由コード)で知らせる。"""
+    kind = _dm_sniff_image_kind(raw_bytes)
+    if kind is None:
+        raise ValueError("invalid_image")
+
+    animated_gif = False
+    if kind == 'gif':
+        animated_gif = _scan_gif_frames(raw_bytes) > 1
+        if animated_gif and len(raw_bytes) > security_guard.MAX_ANIMATION_BYTES:
+            raise ValueError("animation_too_large")
+
+    try:
+        img = security_guard.open_image_safely(raw_bytes, draft_to=(REPLY_IMAGE_MAX_DIMENSION, REPLY_IMAGE_MAX_DIMENSION))
+        img.load()
+    except Exception:
+        raise ValueError("invalid_image")
+
+    if animated_gif:
+        return raw_bytes, '.gif'
+
+    img = ImageOps.exif_transpose(img)
+    has_alpha = img.mode in ('RGBA', 'LA') or (img.mode == 'P' and 'transparency' in img.info)
+    img = img.convert('RGBA') if has_alpha else img.convert('RGB')
+
+    w, h = img.size
+    longest = max(w, h)
+    last_target = None
+    work = img
+    for max_dim, quality in DM_WEBP_ATTEMPTS:
+        target = min(longest, max_dim)             # 拡大はしない
+        if target != last_target:
+            if target == longest:
+                work = img
+            else:
+                scale = target / longest
+                work = img.resize((max(1, round(w * scale)), max(1, round(h * scale))), Image.LANCZOS)
+            last_target = target
+        buf = io.BytesIO()
+        work.save(buf, format='WEBP', quality=quality, method=4)
+        if buf.tell() <= DM_STORED_WEBP_MAX_BYTES:
+            return buf.getvalue(), '.webp'
+    raise ValueError("webp_too_large")
 
 
 RESEND_API_KEY = os.environ.get('RESEND_API_KEY')
@@ -5572,29 +5732,183 @@ DM_MAX_LENGTH = 1000
 DM_HISTORY_LIMIT = 200
 DM_COOLDOWN_SECONDS = 1
 LAST_DM_TIMES: dict[int, float] = {}
-DM_MAX_IMAGE_BYTES = 8 * 1024 * 1024   # 送信できる画像の元サイズ上限(サーバー側で1600px・WebPに軽量化して保存)
+DM_MAX_IMAGE_BYTES = 5 * 1024 * 1024   # 送信できる画像の元サイズ上限(サーバー側で1600px・WebPに軽量化して保存)
 DM_ALLOWED_IMAGE_EXT = {'.jpg', '.jpeg', '.png', '.webp', '.gif'}
 DM_IMAGE_TYPE_TO_EXT = {'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif'}
 
+# 画像の送信枚数の上限(member_idごと。DMとグループの合計。時刻はUTC)
+# 1分・1時間は直近の経過時間、1日はUTCの暦日(UTC 0時=日本時間9時にリセット)で数える
+DM_IMAGE_LIMIT_PER_MINUTE = 5
+DM_IMAGE_LIMIT_PER_HOUR = 30
+DM_IMAGE_LIMIT_PER_DAY = 100
+DM_IMAGE_LOG_KEEP_DAYS = 2                      # 送信回数の記録を残す日数(日の上限の判定には1日あれば足りる)
 
-async def _dm_store_image(upload):
-    """DM添付画像を検証・軽量化して R2 に保存し、(object_key, エラー文) を返す。"""
+DM_IMAGE_PAUSE_KEY = 'admin_dm_image_pause'     # admin_switches のキー(画像アップロードの緊急停止)
+DM_IMAGE_PAUSE_ROLES = ['admin']                # 緊急停止を操作できる役職
+_DM_IMAGE_PAUSE_CACHE = {'on': False, 't': 0.0}
+_DM_IMAGE_PAUSE_CACHE_SECONDS = 3.0
+
+_DM_IMAGE_ERRORS = {
+    'gif_too_many_frames': f"GIFは{DM_GIF_MAX_FRAMES}フレームまでです。",
+    'gif_too_many_pixels': "GIFのサイズとフレーム数の組み合わせが大きすぎます。小さくするか、フレームを減らしてください。",
+    'animation_too_large': "アニメーションGIFのファイルサイズが大きすぎます。",
+    'webp_too_large': f"画像を{DM_STORED_WEBP_MAX_BYTES // (1024 * 1024)}MB以下に圧縮できませんでした。小さい画像でお試しください。",
+}
+
+
+async def _dm_image_paused() -> bool:
+    """画像アップロードが緊急停止中かどうか。3秒だけ結果を持ち回り、スイッチ操作は同じプロセスなら即反映する。"""
+    now = time.time()
+    if now - _DM_IMAGE_PAUSE_CACHE['t'] < _DM_IMAGE_PAUSE_CACHE_SECONDS:
+        return _DM_IMAGE_PAUSE_CACHE['on']
+    rows = await execute_query("SELECT is_on FROM admin_switches WHERE switch_key = ?", [DM_IMAGE_PAUSE_KEY])
+    on = bool(rows and rows[0].get('is_on'))
+    _DM_IMAGE_PAUSE_CACHE['on'] = on
+    _DM_IMAGE_PAUSE_CACHE['t'] = now
+    return on
+
+
+async def _dm_image_set_pause(on: bool, by: str, reason: str = '') -> bool:
+    """緊急停止のオン/オフを保存する。失敗したら False(呼び出し側で管理者に知らせる)。"""
+    conn = await _get_db_conn()
+    async with _db_lock:
+        try:
+            await conn.execute(
+                "INSERT OR REPLACE INTO admin_switches (switch_key, is_on, reason, updated_by, updated_at) "
+                "VALUES (?, ?, ?, ?, datetime('now'))",
+                [DM_IMAGE_PAUSE_KEY, 1 if on else 0, reason, by]
+            )
+            await conn.commit()
+        except Exception as e:
+            try:
+                await conn.rollback()
+            except Exception:
+                pass
+            print(f"画像アップロード緊急停止の保存エラー: {e}")
+            return False
+    _DM_IMAGE_PAUSE_CACHE['on'] = on
+    _DM_IMAGE_PAUSE_CACHE['t'] = time.time()
+    return True
+
+
+def _dm_image_wait_seconds(oldest: str | None, window_seconds: int) -> int:
+    """記録の中で一番古い送信が窓から外れるまでの秒数(最低1秒)。"""
+    try:
+        t = datetime.strptime(oldest, '%Y-%m-%d %H:%M:%S').replace(tzinfo=timezone.utc)
+        left = window_seconds - (datetime.now(timezone.utc) - t).total_seconds()
+        return max(1, min(window_seconds, int(left) + 1))
+    except Exception:
+        return window_seconds
+
+
+async def _dm_image_reserve(member_id: int):
+    """画像1枚ぶんの送信枠を確保する。(枠ID, エラー文, HTTPステータス) を返す。
+    上限の判定と記録の追加を1文のINSERTで行うので、同時に何件来ても上限を超えて通ることはない。
+    判定に失敗したときは通さない。"""
+    conn = await _get_db_conn()
+    async with _db_lock:
+        try:
+            cur = await conn.execute(
+                "INSERT INTO dm_image_uploads (member_id) "
+                "SELECT ? WHERE "
+                "(SELECT COUNT(*) FROM dm_image_uploads WHERE member_id = ? AND created_at >= datetime('now', '-1 minute')) < ? "
+                "AND (SELECT COUNT(*) FROM dm_image_uploads WHERE member_id = ? AND created_at >= datetime('now', '-1 hour')) < ? "
+                "AND (SELECT COUNT(*) FROM dm_image_uploads WHERE member_id = ? AND created_at >= date('now')) < ?",
+                [member_id,
+                 member_id, DM_IMAGE_LIMIT_PER_MINUTE,
+                 member_id, DM_IMAGE_LIMIT_PER_HOUR,
+                 member_id, DM_IMAGE_LIMIT_PER_DAY]
+            )
+            inserted = cur.rowcount
+            slot_id = cur.lastrowid
+            await cur.close()
+            if inserted == 1:
+                await conn.commit()
+                return slot_id, None, 200
+            await conn.rollback()
+            cur = await conn.execute(
+                "SELECT "
+                "COALESCE(SUM(created_at >= datetime('now', '-1 minute')), 0) AS c_min, "
+                "COALESCE(SUM(created_at >= datetime('now', '-1 hour')), 0) AS c_hour, "
+                "COALESCE(SUM(created_at >= date('now')), 0) AS c_day, "
+                "MIN(CASE WHEN created_at >= datetime('now', '-1 minute') THEN created_at END) AS o_min, "
+                "MIN(CASE WHEN created_at >= datetime('now', '-1 hour') THEN created_at END) AS o_hour "
+                "FROM dm_image_uploads WHERE member_id = ? AND created_at >= datetime('now', '-1 day')",
+                [member_id]
+            )
+            row = await cur.fetchone()
+            await cur.close()
+        except Exception as e:
+            try:
+                await conn.rollback()
+            except Exception:
+                pass
+            print(f"DM画像の送信枠の確保エラー: {e}")
+            return None, "画像の送信を処理できませんでした。時間をおいて再度お試しください。", 500
+    if row['c_day'] >= DM_IMAGE_LIMIT_PER_DAY:
+        return None, (f"1日に送れる画像は{DM_IMAGE_LIMIT_PER_DAY}枚までです。"
+                      "毎日UTCの0時(日本時間の午前9時)にリセットされます。"), 429
+    if row['c_hour'] >= DM_IMAGE_LIMIT_PER_HOUR:
+        minutes = (_dm_image_wait_seconds(row['o_hour'], 3600) + 59) // 60
+        return None, f"1時間に送れる画像は{DM_IMAGE_LIMIT_PER_HOUR}枚までです。{minutes}分ほどしてからお試しください。", 429
+    seconds = _dm_image_wait_seconds(row['o_min'], 60)
+    return None, f"1分間に送れる画像は{DM_IMAGE_LIMIT_PER_MINUTE}枚までです。{seconds}秒ほど待ってからお試しください。", 429
+
+
+async def _dm_image_release(slot_id):
+    """サーバー側の事情(混雑・保存失敗)で送れなかったときは、確保した枠を返す。"""
+    if slot_id:
+        await execute_query("DELETE FROM dm_image_uploads WHERE id = ?", [slot_id])
+
+
+async def _dm_image_log_prune():
+    """保存期間を過ぎた送信回数の記録を、小分けにして消す(この新規テーブルだけが対象)。"""
+    conn = await _get_db_conn()
+    while True:
+        async with _db_lock:
+            cur = await conn.execute(
+                "DELETE FROM dm_image_uploads WHERE id IN ("
+                "SELECT id FROM dm_image_uploads WHERE created_at < datetime('now', ?) LIMIT 2000)",
+                [f"-{DM_IMAGE_LOG_KEEP_DAYS} days"]
+            )
+            deleted = cur.rowcount
+            await cur.close()
+            await conn.commit()
+        if deleted < 2000:
+            break
+        await asyncio.sleep(0.5)
+
+
+async def _dm_store_image(upload, member_id):
+    """DM・グループの添付画像を検証・軽量化して R2 に保存し、(object_key, エラー文, HTTPステータス) を返す。"""
+    if await _dm_image_paused():
+        return None, "現在、画像の送信を一時停止しています。しばらくしてからお試しください。", 403
     ext = os.path.splitext(upload.filename or '')[1].lower()
     if ext not in DM_ALLOWED_IMAGE_EXT:
         ext = DM_IMAGE_TYPE_TO_EXT.get((getattr(upload, 'content_type', '') or '').lower(), '')
     if not ext:
-        return None, "画像は jpg / png / webp / gif のみ送れます。"
-    raw = await upload.read()
+        return None, "画像は jpg / png / webp / gif のみ送れます。", 400
+
+    slot_id, limit_err, limit_status = await _dm_image_reserve(member_id)
+    if limit_err:
+        return None, limit_err, limit_status
+
+    max_mb = DM_MAX_IMAGE_BYTES // (1024 * 1024)
+    declared = getattr(upload, 'size', None)
+    if declared is not None and declared > DM_MAX_IMAGE_BYTES:
+        return None, f"画像は{max_mb}MB以下にしてください。", 400
+    raw = await upload.read(DM_MAX_IMAGE_BYTES + 1)   # 上限より1バイト多く読めば超過が分かる(全部は読まない)
     if not raw:
-        return None, "画像が空です。"
+        return None, "画像が空です。", 400
     if len(raw) > DM_MAX_IMAGE_BYTES:
-        return None, "画像は8MB以下にしてください。"
+        return None, f"画像は{max_mb}MB以下にしてください。", 400
     try:
-        processed, new_ext = await security_guard.run_image_job(process_reply_image, raw, ext)
+        processed, new_ext = await security_guard.run_image_job(process_dm_image, raw)
     except security_guard.ImageBusy:
-        return None, "画像の処理が混み合っています。少し待ってからお試しください。"
-    except ValueError:
-        return None, "画像を読み込めませんでした。別の画像でお試しください。"
+        await _dm_image_release(slot_id)
+        return None, "画像の処理が混み合っています。少し待ってからお試しください。", 429
+    except ValueError as e:
+        return None, _DM_IMAGE_ERRORS.get(str(e), "画像を読み込めませんでした。別の画像でお試しください。"), 400
     key = f"dm/{uuid.uuid4().hex}{new_ext}"
     ctype = {'.webp': 'image/webp', '.png': 'image/png', '.gif': 'image/gif'}.get(new_ext, 'image/jpeg')
     try:
@@ -5603,8 +5917,9 @@ async def _dm_store_image(upload):
         )
     except Exception as e:
         print(f"DM画像のR2保存エラー: {e}")
-        return None, "画像の保存に失敗しました。"
-    return key, None
+        await _dm_image_release(slot_id)
+        return None, "画像の保存に失敗しました。", 500
+    return key, None, 200
 
 
 def _dm_attach_image(m: dict) -> dict:
@@ -6371,9 +6686,9 @@ async def api_dm_send(request: Request, public_id: str):
     safe_content = html.escape(content)
     image_key = None
     if upload is not None:
-        image_key, img_err = await _dm_store_image(upload)
+        image_key, img_err, img_status = await _dm_store_image(upload, member_id)
         if img_err:
-            return json_resp({"success": False, "error": img_err}, 400)
+            return json_resp({"success": False, "error": img_err}, img_status)
 
     try:
         await execute_query(
@@ -7175,6 +7490,7 @@ async def _db_maintenance_loop():
                 if deleted < 2000:
                     break
                 await asyncio.sleep(0.5)
+            await _dm_image_log_prune()
         except Exception as e:
             print(f"DBメンテナンスエラー: {e}")
         await asyncio.sleep(86400)
@@ -7535,9 +7851,9 @@ async def api_group_send(request: Request, group_id: int):
     safe_content = html.escape(content)
     image_key = None
     if upload is not None:
-        image_key, img_err = await _dm_store_image(upload)
+        image_key, img_err, img_status = await _dm_store_image(upload, member_id)
         if img_err:
-            return json_resp({"success": False, "error": img_err}, 400)
+            return json_resp({"success": False, "error": img_err}, img_status)
 
     mid = await _group_insert_message(group_id, member_id, safe_content, image_key, reply_to_id)
     if not mid:
@@ -8639,6 +8955,38 @@ async def api_admin_shadow_release_key(request: Request):
     _SHADOW_CACHE.clear()
     print(f"[サイレントBAN個別解除] by={_actor(request)} key={key[:12]}")
     return json_resp({"success": True})
+
+
+@app.get('/api/admin/dm_image_pause')
+async def api_admin_dm_image_pause_get(request: Request):
+    """画像アップロードの緊急停止の状態を返す(時刻はUTC)。"""
+    if request.session.get('staff_role') not in DM_IMAGE_PAUSE_ROLES:
+        return json_resp({"success": False, "error": "権限がありません。"}, 403)
+    rows = await execute_query(
+        "SELECT is_on, reason, updated_by, updated_at FROM admin_switches WHERE switch_key = ?",
+        [DM_IMAGE_PAUSE_KEY]) or []
+    r = rows[0] if rows else {}
+    return json_resp({
+        "success": True, "paused": bool(r.get('is_on')), "reason": r.get('reason') or '',
+        "updated_by": r.get('updated_by') or '', "updated_at": r.get('updated_at') or '',
+    })
+
+
+@app.post('/api/admin/dm_image_pause')
+async def api_admin_dm_image_pause_set(request: Request):
+    """画像アップロードの緊急停止を切り替える(DM・グループ共通)。body: {paused: true|false, reason?: 文字列}"""
+    if request.session.get('staff_role') not in DM_IMAGE_PAUSE_ROLES:
+        return json_resp({"success": False, "error": "権限がありません。"}, 403)
+    body = await get_json_silent(request) or {}
+    paused = body.get('paused')
+    if not isinstance(paused, bool):
+        return json_resp({"success": False, "error": "paused は true か false で指定してください。"}, 400)
+    reason = str(body.get('reason') or '').strip()[:200]
+    actor = _actor(request)
+    if not await _dm_image_set_pause(paused, actor, reason):
+        return json_resp({"success": False, "error": "切り替えに失敗しました。"}, 500)
+    print(f"[画像アップロード緊急停止] by={actor} paused={paused} reason={reason}")
+    return json_resp({"success": True, "paused": paused})
 
 
 _BAN_RELEASE_SQL = {
