@@ -392,9 +392,18 @@ def _is_mojibake(text: str) -> bool:
     return n >= MOJI_MIN_COUNT and n / len(t) >= MOJI_RATIO
 
 
+def _gibberish_kind(text: str):
+    """'gibberish'(ランダム文字列・Lorem ipsum・文字化け) / 'looping'(同じ塊のくり返し) / None。
+    くり返しは人の顔文字連打やコピペでも起きるので、ランダム文字列とは別の種類として返す。"""
+    if _is_ascii_noise(text) or _is_random_script(text) or _is_lorem(text) or _is_mojibake(text):
+        return 'gibberish'
+    if _is_looping(text):
+        return 'looping'
+    return None
+
+
 def _is_gibberish(text: str) -> bool:
-    """意味のないランダム文字列(ボットの連投)か。記号まじりのASCII列、ハングル/漢字/仮名のランダム列、同じ塊のくり返し、Lorem ipsum、文字化け。"""
-    return _is_ascii_noise(text) or _is_random_script(text) or _is_looping(text) or _is_lorem(text) or _is_mojibake(text)
+    return _gibberish_kind(text) is not None
 
 
 def _too_fast_for_human(content, keys, age, now) -> bool:
@@ -521,15 +530,19 @@ async def check_post(ip, token, dev, content, thread_id=0, *, is_member=False,
     primary = keys[0]
 
     # --- 自動化の痕跡 ---
-    if honeypot:
-        _strike(keys, now, 3)
+    if honeypot and not is_member:
+        _strike(keys, now, 1)
         return Decision('reject', 0, 'honeypot', '投稿できませんでした。')
     age = _form_age(form_token)
     if age is not None and age < FORM_MIN_FILL:
         _strike(keys, now, 2)
         return Decision('wait', 3, 'too_fast', '操作が速すぎます。少し待ってからお試しください。')
 
-    if _is_gibberish(content):
+    kind = _gibberish_kind(content)
+    if kind == 'looping':
+        _strike(keys, now, 2)
+        return Decision('reject', 0, 'looping', '同じ文字や文章のくり返しが長すぎるため、投稿できませんでした。')
+    if kind:
         # ランダム文字列の連投(ボット)。内容そのものが決め手なので、IPやcookieを変えて来ても同じように止まる。
         _strike(keys, now, GIB_STRIKE_WEIGHT)
         _mark_hot(ipk, now)
@@ -594,7 +607,6 @@ async def check_post(ip, token, dev, content, thread_id=0, *, is_member=False,
         reasons.append('hot_ip')       # 悪質な端末が出たIPの、常連でない端末(IDを作り直して戻ってきた荒らしを含む)
     if not trusted and not verified and _too_fast_for_human(content, keys, age, now):
         reasons.append('typing')
-        _strike(keys, now)
     if _strike_count(keys, now) >= STRIKES_FOR_CHALLENGE:
         reasons.append('strikes')
     if _is_robotic(keys, now):
