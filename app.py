@@ -16,6 +16,7 @@ import time
 import re
 import asyncio
 import random
+from collections import deque
 from urllib.parse import urlparse, parse_qsl, urlencode, quote
 import httpx
 import boto3
@@ -2008,30 +2009,54 @@ async def _shadow_add(keys, reason, days=None, expires_at=None, auto=False, casc
         _spawn(_shadow_cascade(keys, reason, expires_at))
 
 
-async def is_shadow_banned(token, dev_token, public_id) -> bool:
+def _shadow_reason_is_manual(reason) -> bool:
+    """運営が手でかけたBAN(管理者・開発部)の理由か。連鎖分は元の理由で判断する。"""
+    r = reason or ''
+    if r.startswith('cascade:'):
+        r = r[len('cascade:'):]
+    return r.startswith('reply_id=') or r.startswith('dash|')
+
+
+SHADOW_LINK_DAYS = 3      # 紐づけで付いた分の有効期間。元のBANが続いていて、その端末が使われるたびに延びる
+
+
+async def is_shadow_banned(token, dev_token, public_id, trust_member=False) -> bool:
+    """trust_member=True(試用期間を過ぎたログイン会員)のときは、自動判定で端末(cookie)に付いたBANを無視する。
+    同じ端末を使った別の人の分で、会員本人の書き込みが消えないようにするため。会員ID自体のBANと、運営が手でかけたBANは有効。"""
     ks = _shadow_keys(token, dev_token, public_id)
     if not ks:
         return False
-    ck, now = tuple(ks), time.time()
+    ck, now = (tuple(ks), bool(trust_member)), time.time()
     c = _SHADOW_CACHE.get(ck)
     if c and now - c[1] < _SHADOW_CACHE_TTL:
         return c[0]
     try:
         ph = ",".join("?" * len(ks))
-        rows = await execute_query(
-            f"SELECT shadow_key, expires_at FROM shadow_bans WHERE shadow_key IN ({ph}) "
-            "AND (expires_at IS NULL OR expires_at > ?)", ks + [datetime.utcnow().isoformat()])
+        all_rows = await execute_query(
+            f"SELECT shadow_key, reason, expires_at FROM shadow_bans WHERE shadow_key IN ({ph}) "
+            "AND (expires_at IS NULL OR expires_at > ?)", ks + [datetime.utcnow().isoformat()]) or []
     except Exception as e:
         print(f"サイレントBAN判定エラー: {e}")
         return False
+    rows = all_rows
+    if trust_member:
+        rows = [r for r in all_rows if r['shadow_key'].startswith('m:') or _shadow_reason_is_manual(r.get('reason'))]
     hit = bool(rows)
     if hit:
-        # 片方のcookieを作り直されても追えるよう、まだ入っていない識別子を同じ期限で紐づける
-        have = {r['shadow_key'] for r in rows}
-        missing = [k for k in ks if k not in have]
-        if missing:
-            exp = None if any(r.get('expires_at') is None for r in rows) else max(r['expires_at'] for r in rows)
+        # 片方のcookieを作り直されても追えるよう、まだ入っていない識別子を紐づける。
+        # 紐づけ・連鎖で付いた行を元にしてはさらに広げない(BANが人から人へ連鎖的に広がるのを防ぐ)。
+        origin = [r for r in rows if (r.get('reason') or '') != 'linked' and not (r.get('reason') or '').startswith('cascade:')]
+        have = {r['shadow_key'] for r in all_rows}
+        missing = [k for k in ks if k not in have and not (trust_member and k.startswith('m:'))]
+        if origin and missing:
+            cap = (datetime.utcnow() + timedelta(days=SHADOW_LINK_DAYS)).isoformat()
+            exps = [r['expires_at'] for r in origin if r.get('expires_at')]
+            exp = min(cap, max(exps)) if len(exps) == len(origin) else cap
             asyncio.create_task(_shadow_add(missing, 'linked', expires_at=exp, auto=True))
+    elif random.random() < 0.01:
+        # 期限切れの行を時々まとめて消す
+        asyncio.create_task(execute_query(
+            "DELETE FROM shadow_bans WHERE expires_at IS NOT NULL AND expires_at < ?", [datetime.utcnow().isoformat()]))
     if len(_SHADOW_CACHE) > 5000:
         _SHADOW_CACHE.clear()
     _SHADOW_CACHE[ck] = (hit, now)
@@ -2048,8 +2073,8 @@ async def is_shadow_banned(token, dev_token, public_id) -> bool:
 #     ・スタッフは対象外 / 連鎖分は最長 CASCADE_DAYS 日で自動的に切れる / 手動の無期限BANは上書きしない
 #     ・理由は 'cascade:元の理由' として残るので、管理画面(/admin/shadow_bans)で見分けて個別に解除できる
 # ---------------------------------------------------------------------
-CASCADE_MAX_MEMBERS = 15
-CASCADE_DAYS = 14
+CASCADE_MAX_MEMBERS = 3
+CASCADE_DAYS = 7
 _BG_TASKS = set()
 
 
@@ -2170,8 +2195,10 @@ PROBATION_FREE_DAYS = 3
 
 # 自動サイレントBAN: flood_guard が「ほぼ確実にボット」と判定したとき、その端末・会員を一定日数サイレントBANにする。
 # 期限つきなので、誤爆しても自然に解ける。
-_AUTO_SHADOW_ALL = {'gibberish': 7, 'honeypot': 7}   # 理由 -> 日数。会員・ゲスト・常連を問わず適用
-_AUTO_SHADOW_NEW_MEMBER = {'muted': 3}                # 試用期間中の会員だけ(違反を重ねてミュートに達した)
+_AUTO_SHADOW_ALL = {'gibberish': 7}        # 理由 -> 日数
+_AUTO_SHADOW_NEED = {'gibberish': 5}       # この回数、続いたときだけBANにする(それまでは通常の拒否)
+_AUTO_SHADOW_HIT_WINDOW = 1800.0
+_AUTO_SHADOW_HITS = {}
 
 # 登録の量産対策。主役は「端末(cookie)ごと」の上限で、IPごとの上限は共有IP(企業・学校のプロキシ、携帯回線のCGNAT、VPN)で
 # 無関係な人が大勢いる前提で、ボットの一斉登録だけに当たるよう大きく取っている。
@@ -2215,16 +2242,41 @@ async def member_is_seasoned(request: Request, public_id) -> bool:
     return ok
 
 
+def _auto_shadow_forgive(request: Request, poster_public_id):
+    """普通に投稿が通ったら、その端末の検知回数を1つ減らす(たまに引っかかった人が積み上がらないように)。"""
+    if not _AUTO_SHADOW_HITS:
+        return
+    for k in _shadow_keys(request.cookies.get('user_bbs_token'), request.cookies.get(BAN_DEV_COOKIE), poster_public_id):
+        for reason in _AUTO_SHADOW_ALL:
+            dq = _AUTO_SHADOW_HITS.get((reason, k))
+            if dq:
+                dq.popleft()
+                if not dq:
+                    _AUTO_SHADOW_HITS.pop((reason, k), None)
+
+
 async def _maybe_auto_shadow(request: Request, flood, poster_public_id, seasoned) -> bool:
     days = _AUTO_SHADOW_ALL.get(flood.reason)
-    if days is None and poster_public_id and not seasoned:
-        days = _AUTO_SHADOW_NEW_MEMBER.get(flood.reason)
     if days is None:
         return False
+    if poster_public_id and seasoned:
+        return False        # 試用期間を過ぎた会員は、通常の拒否だけにとどめる
     ks = _shadow_keys(request.cookies.get('user_bbs_token'), request.cookies.get(BAN_DEV_COOKIE), poster_public_id)
     if not ks:
         return False
-    await _shadow_add(ks, f'auto:{flood.reason}', days=days, auto=True, cascade=True)
+    now = time.time()
+    n = 0
+    for k in ks:
+        dq = _AUTO_SHADOW_HITS.setdefault((flood.reason, k), deque())
+        while dq and now - dq[0] > _AUTO_SHADOW_HIT_WINDOW:
+            dq.popleft()
+        dq.append(now)
+        n = max(n, len(dq))
+    if len(_AUTO_SHADOW_HITS) > 5000:
+        _AUTO_SHADOW_HITS.clear()
+    if n < _AUTO_SHADOW_NEED.get(flood.reason, 1):
+        return False
+    await _shadow_add(ks, f'auto:{flood.reason}', days=days, auto=True)
     print(f"[自動サイレントBAN] reason={flood.reason} days={days} keys={len(ks)}")
     return True
 
@@ -2294,7 +2346,7 @@ async def _auto_shadow_from_reports(reply_id) -> bool:
          p.get('poster_public_id'), p.get('visitor_token'), p.get('visitor_dev')])
     if not res or (res[0].get('cnt') or 0) < REPORT_TROLL_THRESHOLD:
         return False
-    await _shadow_add(keys, f'report:troll(reply={reply_id})', days=REPORT_SHADOW_DAYS, auto=True, cascade=True)
+    await _shadow_add(keys, f'report:troll(reply={reply_id})', days=REPORT_SHADOW_DAYS, auto=True)
     print(f"[通報による自動サイレントBAN] reply={reply_id} reporters={res[0]['cnt']} days={REPORT_SHADOW_DAYS}")
     return True
 
@@ -4802,8 +4854,12 @@ async def thread_view(request: Request, thread_id: int):
         content = re.sub(r'&gt;&gt;(\d+)', r'>>\1', content)
 
         # サイレントBAN: 保存・画像アップロード・ポイント付与・配信をすべて飛ばし、本人にだけ偽のレスを返す
+        seasoned = False
+        if not staff_role:
+            seasoned = await member_is_seasoned(request, poster_public_id)
         if not staff_role and await is_shadow_banned(
-                request.cookies.get('user_bbs_token'), request.cookies.get(BAN_DEV_COOKIE), poster_public_id):
+                request.cookies.get('user_bbs_token'), request.cookies.get(BAN_DEV_COOKIE), poster_public_id,
+                trust_member=bool(poster_public_id and seasoned)):
             _up = form.get('image')
             if not (content.strip() or (_up is not None and getattr(_up, 'filename', ''))):
                 return json_resp({"success": False, "error": "書き込み内容が空です。"}, 400)   # 本物と同じ挙動
@@ -4814,12 +4870,13 @@ async def thread_view(request: Request, thread_id: int):
             # 連投・同文コピペ・機械的な間隔・攻撃時の新規端末を、IPではなく「端末(cookie)」単位で判定する。
             # (従来の「IPごとに3秒」は、Webプロキシ・学校・モバイル回線の共有IPで無関係な人同士が止め合っていた)
             # 登録したての会員(試用期間中)は「常連」ではなく新規端末と同じ枠で絞る。昇格条件は member_is_seasoned を参照。
-            seasoned = await member_is_seasoned(request, poster_public_id)
             flood = await flood_guard.check_post(
                 client_ip, request.cookies.get('user_bbs_token'), request.cookies.get(BAN_DEV_COOKIE),
                 content, thread_id, is_member=seasoned,
                 form_token=form.get('ft'), honeypot=form.get('hp_x9'),
                 turnstile_token=form.get('cf-turnstile-response'))
+            if flood.action == 'ok':
+                _auto_shadow_forgive(request, poster_public_id)
             if flood.action != 'ok':
                 # ほぼ確実にボットの違反は、エラーを返さずサイレントBANに切り替える(この投稿にも偽の成功を返す)
                 if await _maybe_auto_shadow(request, flood, poster_public_id, seasoned):
