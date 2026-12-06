@@ -46,7 +46,7 @@ import battle_games
 
 load_dotenv()
 
-app = FastAPI()
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)   # 全ルート一覧(/docs, /openapi.json)を外部に見せない
 
 
 templates = Jinja2Templates(directory="templates")
@@ -471,7 +471,12 @@ templates.env.filters['linkify'] = linkify
 if os.path.isdir("static"):
     app.mount("/static", StaticFiles(directory="static"), name="static")
 
-FLASK_SECRET_KEY = os.environ.get('FLASK_SECRET_KEY', 'super_secret_bbs_key_12345')
+_WEAK_SECRET_KEYS = {'', 'super_secret_bbs_key_12345', 'change-me', 'changeme', 'secret'}
+FLASK_SECRET_KEY = os.environ.get('FLASK_SECRET_KEY', '').strip()
+if FLASK_SECRET_KEY in _WEAK_SECRET_KEYS or len(FLASK_SECRET_KEY) < 32:
+    # 公開コードに載っている/短い鍵のままだと、誰でも管理者のセッションCookieを偽造できる。
+    # 生成例: python -c "import secrets; print(secrets.token_urlsafe(48))"
+    raise RuntimeError('FLASK_SECRET_KEY が未設定、または弱すぎます(32文字以上のランダムな値を環境変数に設定してください)。')
 
 
 class _SitePresenceMiddleware:
@@ -492,7 +497,12 @@ class _SitePresenceMiddleware:
 
 
 app.add_middleware(_SitePresenceMiddleware)
-app.add_middleware(SessionMiddleware, secret_key=FLASK_SECRET_KEY)
+# Secure属性: 本番はHTTPS(Cloudflare経由)なので既定で有効。http://localhost で試すときだけ SESSION_HTTPS_ONLY=0 にする。
+app.add_middleware(
+    SessionMiddleware, secret_key=FLASK_SECRET_KEY,
+    same_site='lax', https_only=os.environ.get('SESSION_HTTPS_ONLY', '1') != '0',
+    max_age=60 * 60 * 24 * 7,   # 14日 → 7日(盗まれたセッションの寿命を短くする)
+)
 # HTML/JSONレスポンスをgzip圧縮する。thread.html/index.htmlなど数十~100KB超の
 # ページが多いため、転送量削減の効果が大きい(min_size未満は圧縮コストの方が
 # 高くつくのでそのまま返す)。
@@ -1429,6 +1439,10 @@ REPLY_IMAGE_MAX_DIMENSION = 1600  # 投稿画像の長辺の最大ピクセル�
 REPLY_IMAGE_WEBP_QUALITY = 85
 
 
+_ANIM_EXT = {'GIF': '.gif', 'WEBP': '.webp', 'PNG': '.png'}
+_EXT_MIME = {'.gif': 'image/gif', '.webp': 'image/webp', '.png': 'image/png'}
+
+
 def process_reply_image(raw_bytes: bytes, orig_ext: str) -> tuple[bytes, str]:
     """投稿画像をアップロード前に軽量化する。
     スマホ撮影の写真(数MB・数千px四方)がそのままR2に置かれると、
@@ -1446,7 +1460,8 @@ def process_reply_image(raw_bytes: bytes, orig_ext: str) -> tuple[bytes, str]:
     if getattr(img, "is_animated", False):
         if len(raw_bytes) > security_guard.MAX_ANIMATION_BYTES:
             raise ValueError("animation_too_large")
-        return raw_bytes, orig_ext
+        # 拡張子・Content-Typeはクライアント申告ではなく、Pillowが判定した実際の形式から決める(HTMLポリグロット対策)
+        return raw_bytes, _ANIM_EXT.get(img.format, '.gif')
 
     img = ImageOps.exif_transpose(img)
 
@@ -2750,6 +2765,10 @@ async def _award_thread_reply_points(thread_id: int, op_public_id: str, reply_id
         print(f"スレレスポイント付与エラー(thread={thread_id}, reply={reply_id}): {e}")
 
 
+def _token_hash(token: str) -> str:
+    return hashlib.sha256((token or '').encode()).hexdigest()
+
+
 def _make_token() -> str:
     return secrets.token_urlsafe(32)
 
@@ -2757,9 +2776,10 @@ def _make_token() -> str:
 async def _issue_token(user_id: int, purpose: str, expire_hours: int) -> str:
     token = _make_token()
     expires_at = (datetime.utcnow() + timedelta(hours=expire_hours)).isoformat()
+    # DBには平文でなくハッシュを保存(DBが漏れてもリセットリンクとして使えない)。メールには生のトークンを送る。
     await execute_query(
         "INSERT INTO email_tokens (user_id, token, purpose, expires_at, used) VALUES (?, ?, ?, ?, 0)",
-        [user_id, token, purpose, expires_at]
+        [user_id, _token_hash(token), purpose, expires_at]
     )
     return token
 
@@ -2768,7 +2788,7 @@ async def _consume_token(token: str, purpose: str):
     
     res = await execute_query(
         "SELECT * FROM email_tokens WHERE token = ? AND purpose = ? AND used = 0",
-        [token, purpose]
+        [_token_hash(token), purpose]
     )
     if not res:
         return None
@@ -2798,6 +2818,40 @@ async def pw_hash(password: str) -> str:
         return await run_in_threadpool(generate_password_hash, password)
 
 
+_DUMMY_PW_HASH = generate_password_hash('dummy-password-for-timing')
+_LOGIN_FAILS = {}            # key -> deque[失敗時刻]
+LOGIN_FAIL_LIMIT, LOGIN_FAIL_WINDOW, LOGIN_IP_FAIL_LIMIT = 5, 600.0, 30
+
+
+def _login_keys(username: str, ip):
+    ipk = security_guard.ip_key(ip) if ip else 'unknown'
+    return ('u', username.lower()[:40], ipk), ('i', ipk)
+
+
+def _login_locked(username: str, ip) -> int:
+    """ロック中なら残り秒数、そうでなければ0。(ユーザー名+IP)で5回、IP全体で30回失敗すると10分。"""
+    now = time.monotonic()
+    k_user, k_ip = _login_keys(username, ip)
+    for k, limit in ((k_user, LOGIN_FAIL_LIMIT), (k_ip, LOGIN_IP_FAIL_LIMIT)):
+        dq = _LOGIN_FAILS.get(k)
+        if not dq:
+            continue
+        while dq and now - dq[0] > LOGIN_FAIL_WINDOW:
+            dq.popleft()
+        if len(dq) >= limit:
+            return int(LOGIN_FAIL_WINDOW - (now - dq[0])) + 1
+    return 0
+
+
+def _login_failed(username: str, ip):
+    now = time.monotonic()
+    for k in _login_keys(username, ip):
+        _LOGIN_FAILS.setdefault(k, deque()).append(now)
+    if len(_LOGIN_FAILS) > 20000:
+        for k in [k for k, dq in _LOGIN_FAILS.items() if not dq or now - dq[-1] > LOGIN_FAIL_WINDOW]:
+            _LOGIN_FAILS.pop(k, None)
+
+
 async def _authenticate_user(username: str, password: str):
 
     try:
@@ -2806,7 +2860,10 @@ async def _authenticate_user(username: str, password: str):
         print(f"ログインエラー: {e}")
         res = []
     user = res[0] if res else None
-    if not user or not await pw_check(user['password_hash'], password):
+    if not user:
+        await pw_check(_DUMMY_PW_HASH, password)   # ユーザーが存在しなくても同じ時間をかける(存在確認の防止)
+        return None
+    if not await pw_check(user['password_hash'], password):
         return None
     return user
 
@@ -2814,6 +2871,8 @@ async def _authenticate_user(username: str, password: str):
 def _apply_login_session(request: Request, user: dict):
     role = user.get('role') or 'user'
 
+    # 前に同じブラウザでログインしていた人の staff_* 等を引き継がない(権限の持ち越し・セッション固定化対策)
+    request.session.clear()
     request.session['member_id'] = user['id']
     request.session['member_username'] = user['username']
     # 別アカウントへの切り替え時に古いキャッシュを引き継がないようにクリアしておく
@@ -2931,6 +2990,7 @@ async def register_submit(request: Request):
             f'<p><a href="{verify_url}">{verify_url}</a></p>'
         )
 
+    request.session.clear()   # 同じブラウザに残った前の人の staff_* を引き継がない
     request.session['member_id'] = new_user['id']
     request.session['member_username'] = new_user['username']
     request.session['member_public_id'] = public_id
@@ -2955,22 +3015,27 @@ async def member_login_submit(request: Request):
             request, 'login.html', {'error': 'この環境からはログインできません。'}, status_code=403
         )
 
+    _ip = get_client_ip(request)
+    _locked = _login_locked(username, _ip)
+    if _locked:
+        return templates.TemplateResponse(
+            request, 'login.html',
+            {'error': f'ログインの失敗が続いたため、{_locked // 60 + 1}分ほど待ってからお試しください。'}, status_code=429
+        )
     user = await _authenticate_user(username, password)
     if not user:
+        _login_failed(username, _ip)
         return templates.TemplateResponse(
             request, 'login.html', {'error': 'ユーザー名またはパスワードが違います。'}, status_code=401
         )
-
+    _LOGIN_FAILS.pop(_login_keys(username, _ip)[0], None)
     _apply_login_session(request, user)
     return RedirectResponse(url='/', status_code=303)
 
 
 @app.get('/logout')
 async def member_logout(request: Request):
-    request.session.pop('member_id', None)
-    request.session.pop('member_username', None)
-    request.session.pop('member_public_id', None)
-    request.session.pop('member_icon_path', None)
+    request.session.clear()   # staff_id / staff_role / staff_name も確実に消す
     return RedirectResponse(url='/')
 
 
@@ -3635,6 +3700,29 @@ ARCHIVE_SECRET = os.environ.get('ARCHIVE_SECRET')
 ARCHIVE_PINNED_IDS = [1, 2, 3, 4]
 
 
+def _archive_secret_ok(request) -> bool:
+    got = request.headers.get('X-Archive-Secret') or ''
+    return bool(ARCHIVE_SECRET) and hmac.compare_digest(got.encode(), ARCHIVE_SECRET.encode())
+
+
+def _safe_external_https_url(u: str) -> bool:
+    """SSRF対策: https かつ、localhost・IPアドレス直書きでないホストだけ許可する。"""
+    from urllib.parse import urlparse
+    import ipaddress as _ipa
+    try:
+        p = urlparse(u or '')
+        host = (p.hostname or '').lower()
+        if p.scheme != 'https' or not host or host == 'localhost' or host.endswith('.local'):
+            return False
+        try:
+            _ipa.ip_address(host)
+            return False
+        except ValueError:
+            return True
+    except Exception:
+        return False
+
+
 def _fetch_all_from_supabase(sb_url, sb_key, table, columns):
     """
     同期・ブロッキングなhttpx呼び出しを行う関数。
@@ -3687,13 +3775,15 @@ async def _d1_batch_insert(table, columns, rows, chunk_size):
 
 @app.post('/internal/migrate-from-supabase')
 async def migrate_from_supabase(request: Request):
-    if not ARCHIVE_SECRET or request.headers.get('X-Archive-Secret') != ARCHIVE_SECRET:
+    if not _archive_secret_ok(request):
         return json_resp({"error": "unauthorized"}, 403)
 
     sb_url = request.headers.get('X-Supabase-Url')
     sb_key = request.headers.get('X-Supabase-Key')
     if not sb_url or not sb_key:
         return json_resp({"error": "X-Supabase-Url / X-Supabase-Key ヘッダーが必要です"}, 400)
+    if not _safe_external_https_url(sb_url):
+        return json_resp({"error": "X-Supabase-Url は https の外部ホストだけ指定できます"}, 400)
 
     try:
         threads = await run_in_threadpool(
@@ -3727,13 +3817,15 @@ async def migrate_from_supabase(request: Request):
 @app.post('/internal/migrate-from-supabase-safe')
 async def migrate_from_supabase_safe(request: Request):
     # ID衝突を避けるため、今のDBの最大IDより確実に大きい番号にずらしてから追加する版
-    if not ARCHIVE_SECRET or request.headers.get('X-Archive-Secret') != ARCHIVE_SECRET:
+    if not _archive_secret_ok(request):
         return json_resp({"error": "unauthorized"}, 403)
 
     sb_url = request.headers.get('X-Supabase-Url')
     sb_key = request.headers.get('X-Supabase-Key')
     if not sb_url or not sb_key:
         return json_resp({"error": "X-Supabase-Url / X-Supabase-Key ヘッダーが必要です"}, 400)
+    if not _safe_external_https_url(sb_url):
+        return json_resp({"error": "X-Supabase-Url は https の外部ホストだけ指定できます"}, 400)
 
     try:
         max_tid_res = await execute_query("SELECT MAX(id) as m FROM threads", [])
@@ -3787,7 +3879,7 @@ async def migrate_from_supabase_safe(request: Request):
 @app.post('/internal/rebuild-archive-index')
 async def rebuild_archive_index(request: Request):
     # R2に実在するJSONから、D1の索引テーブル(archived_threads_index)を作り直す
-    if not ARCHIVE_SECRET or request.headers.get('X-Archive-Secret') != ARCHIVE_SECRET:
+    if not _archive_secret_ok(request):
         return json_resp({"error": "unauthorized"}, 403)
 
     rebuilt = []
@@ -3839,7 +3931,7 @@ async def rebuild_archive_index(request: Request):
 
 @app.post('/internal/archive-old-threads')
 async def archive_old_threads(request: Request):
-    if not ARCHIVE_SECRET or request.headers.get('X-Archive-Secret') != ARCHIVE_SECRET:
+    if not _archive_secret_ok(request):
         return json_resp({"error": "unauthorized"}, 403)
 
     days = int(os.environ.get('ARCHIVE_AFTER_DAYS', '30') or 30)
@@ -4901,7 +4993,7 @@ async def thread_view(request: Request, thread_id: int):
                 # CPUバウンドな画像処理はイベントループを塞がないようスレッドプールへ逃がす(同時実行数は制限)
                 processed_bytes, new_ext = await security_guard.run_image_job(process_reply_image, raw_bytes, orig_ext)
                 unique_filename = f"{uuid.uuid4()}{new_ext}"
-                content_type = 'image/webp' if new_ext == '.webp' else (upload.content_type or 'application/octet-stream')
+                content_type = _EXT_MIME.get(new_ext, 'application/octet-stream')
                 await run_in_threadpool(
                     s3_client.upload_fileobj, io.BytesIO(processed_bytes), R2_BUCKET_NAME, unique_filename,
                     ExtraArgs={'ContentType': content_type}
@@ -10355,6 +10447,54 @@ async def api_casino_play(request: Request, game_key: str):
 
 
 
+class _OriginAndHeadersMiddleware:
+    """① 状態を変えるリクエスト(POST/PUT/PATCH/DELETE)のOriginが自サイト以外なら403(CSRF対策)。
+       Origin/Refererが無い(curlやサーバー間通信)ものは通す。ブラウザのクロスサイトPOSTには必ずOriginが付く。
+       ② 基本的なセキュリティヘッダーを付ける(nginx等で付けている場合は既存の値を優先)。"""
+    _UNSAFE = {'POST', 'PUT', 'PATCH', 'DELETE'}
+    _EXEMPT_PREFIX = ('/internal/',)      # 秘密ヘッダーで認証するサーバー間API
+    _HEADERS = ((b'x-frame-options', b'SAMEORIGIN'),
+                (b'x-content-type-options', b'nosniff'),
+                (b'referrer-policy', b'strict-origin-when-cross-origin'),
+                (b'strict-transport-security', b'max-age=31536000'))
+
+    def __init__(self, app):
+        self.app = app
+        self._allowed = {h for h in (ADMIN_HOST, (urlparse(MAIN_ORIGIN).hostname or '').lower()) if h}
+
+    def _origin_ok(self, scope) -> bool:
+        hdr = {k: v for k, v in scope.get('headers', [])}
+        src = (hdr.get(b'origin') or b'').decode('latin-1').strip()
+        if not src:
+            ref = (hdr.get(b'referer') or b'').decode('latin-1').strip()
+            if not ref:
+                return True
+            src = ref
+        if src == 'null':
+            return False
+        host = (urlparse(src).hostname or '').lower()
+        mine = (hdr.get(b'host') or b'').decode('latin-1').split(':')[0].strip().lower()
+        return bool(host) and (host == mine or host in self._allowed)
+
+    async def __call__(self, scope, receive, send):
+        if scope['type'] != 'http':
+            return await self.app(scope, receive, send)
+        if scope['method'] in self._UNSAFE and not scope['path'].startswith(self._EXEMPT_PREFIX) and not self._origin_ok(scope):
+            body = b'Forbidden'
+            await send({'type': 'http.response.start', 'status': 403, 'headers': [
+                (b'content-type', b'text/plain; charset=utf-8'), (b'content-length', str(len(body)).encode())]})
+            await send({'type': 'http.response.body', 'body': body})
+            return
+
+        async def send_wrapped(msg):
+            if msg['type'] == 'http.response.start':
+                have = {k.lower() for k, _ in msg.get('headers', [])}
+                msg = dict(msg)
+                msg['headers'] = list(msg.get('headers', [])) + [(k, v) for k, v in self._HEADERS if k not in have]
+            await send(msg)
+        await self.app(scope, receive, send_wrapped)
+
+
 # 全リクエストの入口でDoS対策(BAN判定・DB・セッションより前に動く)。BAN判定・cookie発行(enforce_ban_and_issue_ids)には触れない。
 async def _guard_auto_ban(info):
     """security_guard が「明らかに悪意のある送信」(解凍爆弾クラスの画像・桁違いに巨大な本文)を24時間に3回検出した端末を、既存のBANに連携する。
@@ -10365,6 +10505,7 @@ async def _guard_auto_ban(info):
 
 
 security_guard.set_abuse_handler(_guard_auto_ban)
+app.add_middleware(_OriginAndHeadersMiddleware)
 app.add_middleware(security_guard.GuardMiddleware)
 # 最後に追加したものが最も外側になる。重い処理に入る前に、処理中のHTTP数を制限する。
 app.add_middleware(HttpConcurrencyLimit, limit=150, max_wait=8.0, max_queue=300)
