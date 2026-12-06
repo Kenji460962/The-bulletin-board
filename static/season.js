@@ -221,6 +221,7 @@
         document.body.appendChild(garland);
         document.body.appendChild(cv);
         document.body.appendChild(btn);
+        root.classList.add('has-season-toggle');   // とくちゃんのボタン(_mascot_helper.html)が左下で被らないよう目印を付ける
 
         // ロビーの特設ページへのリンク(期間中だけ表示。ON/OFFボタンとは無関係)
         var pl = document.getElementById('season-link');
