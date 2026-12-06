@@ -2514,6 +2514,16 @@ window.MY_PUBLIC_ID = {{ ((current_member.public_id if current_member else '') o
     if (!ta || !window.matchMedia) return;
     var mq = window.matchMedia('(max-width: 767px)');
     var COLLAPSED_MAX = 120;
+
+    // スマホでは「Ctrl + Enterで送信」の案内を出さない(PCだけ表示)
+    var sendBtn = document.getElementById('submit-btn');
+    function setHint() {
+        ta.placeholder = mq.matches ? 'メッセージを入力...' : 'メッセージを入力...（Ctrl + Enterで送信）';
+        if (sendBtn) { if (mq.matches) sendBtn.removeAttribute('title'); else sendBtn.title = 'Ctrl + Enterで送信'; }
+    }
+    setHint();
+    if (mq.addEventListener) mq.addEventListener('change', setHint);
+    else if (mq.addListener) mq.addListener(setHint);
     function expandedMax() {
         var vh = (window.visualViewport && window.visualViewport.height) || window.innerHeight;
         return Math.max(COLLAPSED_MAX, Math.floor(vh * 0.4));
