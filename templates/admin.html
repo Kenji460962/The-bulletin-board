@@ -207,6 +207,34 @@
     .list-table .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; color: var(--muted); word-break: break-all; }
     .list-table .reason { color: var(--muted); word-break: break-all; max-width: 320px; }
     .list-table .nowrap { white-space: nowrap; }
+
+    /* ---- 操作性の追加 ---- */
+    .top-right{display:flex;align-items:center;gap:6px}
+    .top-btn{height:34px;padding:0 12px;border:1px solid var(--line);border-radius:9px;background:transparent;color:var(--muted);font:inherit;font-size:13px;cursor:pointer}
+    .top-btn:hover{color:var(--text);border-color:var(--faint)}
+    .warn-chip{font-size:11.5px;font-weight:700;color:#fff;background:var(--danger);padding:2px 10px;border-radius:999px;text-decoration:none}
+    .toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
+    .filter-in{height:36px;flex:1 1 220px;min-width:0;background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:0 12px;font:inherit;font-size:13px}
+    .chips{display:flex;gap:4px;flex-wrap:wrap}
+    .chip{height:30px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--muted);font:inherit;font-size:12.5px;cursor:pointer}
+    .chip.active{background:var(--raised);color:var(--text);border-color:var(--faint)}
+    .pick-all{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted)}
+    .pick{width:16px;height:16px;accent-color:var(--accent);margin:0 4px 0 0}
+    .bulk{position:sticky;top:64px;z-index:15;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 12px;margin-bottom:12px;background:var(--raised);border:1px solid var(--line);border-radius:12px}
+    .bulk button{height:34px;padding:0 14px;border:1px solid transparent;border-radius:10px;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer}
+    .badge.dup{background:rgba(224,168,74,.14);color:var(--amber)}
+    .p-state{font-size:20px;font-weight:700;margin-bottom:6px}.p-state.on{color:var(--danger)}.p-state.off{color:var(--ok)}
+    .preview{grid-column:1/-1;font-size:13px;padding:10px 12px;background:var(--bg);border:1px solid var(--line-soft);border-radius:10px}
+    #toasts{position:fixed;right:16px;bottom:16px;z-index:100;display:flex;flex-direction:column;gap:8px;max-width:calc(100vw - 32px)}
+    .toast{padding:10px 14px;border-radius:10px;background:var(--raised);border:1px solid var(--line);font-size:13px;box-shadow:0 6px 24px rgba(0,0,0,.4)}
+    .toast.err{border-color:var(--danger);color:#ffd6d4}.toast.ok{border-color:var(--ok)}
+    .modal-bg{position:fixed;inset:0;z-index:90;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:16px}
+    .modal{width:100%;max-width:440px;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:20px}
+    .modal p{margin:0 0 14px;white-space:pre-line;line-height:1.8}
+    .modal input{width:100%;height:38px;margin-bottom:14px;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:9px;padding:0 11px;font:inherit}
+    .modal-row{display:flex;justify-content:flex-end;gap:8px}
+    .modal-row button{height:38px;padding:0 16px;border:1px solid transparent;border-radius:10px;font:inherit;font-weight:700;cursor:pointer}
+    @media (max-width:640px){.report-actions button,.mod-box button,.direct button,.mod-box select,.mod-box input{height:42px}.bulk{top:108px}}
 </style>
 </head>
 <body>
@@ -235,9 +263,11 @@
 <header class="topbar">
     <div class="brand">
         <span class="brand-title">管理ダッシュボード</span>
+        {% if is_admin %}<a class="warn-chip" id="pause-chip" href="#pause-view" hidden>画像アップロード停止中</a>{% endif %}
         {% if staff_role == 'dev' %}<span class="role-chip">開発部</span>{% endif %}
     </div>
-    <a class="back" href="/"><svg class="ic" aria-hidden="true"><use href="#i-back"/></svg>掲示板に戻る</a>
+    <div class="top-right"><button type="button" class="top-btn" id="refresh">更新</button>
+    <a class="back" href="/"><svg class="ic" aria-hidden="true"><use href="#i-back"/></svg>掲示板に戻る</a></div>
 </header>
 
 <div class="shell">
@@ -285,6 +315,10 @@
         </button>
         {% if is_admin %}
         <div class="nav-sep"></div>
+        <button type="button" class="view-tab" data-view="pause-view">
+            <svg class="ic" aria-hidden="true"><use href="#i-ban"/></svg>
+            <span class="tab-label">画像の緊急停止</span>
+        </button>
         <a class="view-link" href="/admin/db">
             <svg class="ic" aria-hidden="true"><use href="#i-db"/></svg>
             <span class="tab-label">データベース</span>
@@ -309,9 +343,31 @@
         {% endif %}
 
         {% if reports %}
+        <div class="toolbar">
+            <input type="search" class="filter-in" id="r-search" placeholder="絞り込み(本文・ID・通報者など)" aria-label="通報を絞り込む">
+            <div class="chips" id="r-chips">
+                <button type="button" class="chip active" data-t="">すべて</button>
+                <button type="button" class="chip" data-t="reply">レス</button>
+                <button type="button" class="chip" data-t="thread">スレッド</button>
+                <button type="button" class="chip" data-t="user">ユーザー</button>
+                <button type="button" class="chip" data-t="dm">DM</button>
+                <button type="button" class="chip" data-t="market_item">商品</button>
+            </div>
+            <label class="pick-all"><input type="checkbox" class="pick" id="r-all">表示中を全選択</label>
+        </div>
+        <div class="bulk" id="bulk" hidden>
+            <span id="bulk-n"></span>
+            {% if status == 'open' %}
+            <button type="button" class="btn-resolve" data-bulk="resolved">対応済みにする</button>
+            <button type="button" class="btn-reject" data-bulk="rejected">却下</button>
+            {% else %}
+            <button type="button" class="btn-reopen" data-bulk="open">未対応に戻す</button>
+            {% endif %}
+        </div>
             {% for r in reports %}
-            <div class="report st-{{ r.status }}" id="report-{{ r.id }}">
+            <div class="report st-{{ r.status }}" id="report-{{ r.id }}" data-type="{{ r.target_type }}" data-tkey="{{ r.target_type }}:{{ r.target_id }}">
                 <div class="report-head">
+                    <input type="checkbox" class="pick" aria-label="選択">
                     <span class="badge">{{ r.reason_label }}</span>
                     <span class="badge type">{{ {'user': 'ユーザー', 'dm': 'DM', 'thread': 'スレッド', 'reply': 'レス', 'market_item': '商品'}.get(r.target_type, r.target_type) }}</span>
                     <span class="report-time">{{ r.created_at }}</span>
@@ -452,6 +508,7 @@
                 </label>
                 {% endif %}
             </div>
+            <div id="d-preview" class="preview" hidden></div>
             <div class="direct-foot">
                 <button type="button" class="btn-danger" id="d-go">{{ '実行' if can_moderate else '送信' }}<svg class="ic ic-sm" aria-hidden="true"><use href="#i-arrow"/></svg></button>
                 <div id="d-result" class="mod-result" role="status"></div>
@@ -503,6 +560,7 @@
         <div class="view-head"><h1>サイレントBAN一覧</h1></div>
         <div class="role-note">現在有効なサイレントBANの全件です(手動・自動・通報・連鎖・開発部を含む)。本人には通知されず、書き込みは保存・配信されません。各行の「解除」で1件ずつ解除できます。理由が cascade: で始まるものは、同じ端末でつながっていた会員への連鎖BANです。</div>
         {% if shadow_all %}
+        <div class="toolbar"><input type="search" class="filter-in" data-filter="#shadow-all-view tbody tr" placeholder="絞り込み(名前・識別子・理由など)" aria-label="絞り込み"></div>
         <div class="list-wrap">
             <table class="list-table">
                 <thead><tr><th>種類</th><th>対象</th><th>識別子</th><th>理由</th><th>開始</th><th>期限</th><th></th></tr></thead>
@@ -531,6 +589,7 @@
         <div class="view-head"><h1>BAN一覧</h1></div>
         <div class="role-note">BANされている会員・端末などの一覧です(新しい順)。会員のBANはアカウント削除と同時に記録されるため、名前が残っていないことがあります。ゲストは cookie・端末特徴などの識別子ごとに並びます。同じ人が複数の識別子でBANされている場合は、すべて解除しないと残りの識別子から再びBANされます。会員の記録を解除しても、削除済みのアカウントは元に戻りません。</div>
         {% if ban_all %}
+        <div class="toolbar"><input type="search" class="filter-in" data-filter="#ban-all-view tbody tr" placeholder="絞り込み(名前・識別子・理由など)" aria-label="絞り込み"></div>
         <div class="list-wrap">
             <table class="list-table">
                 <thead><tr><th>種類</th><th>対象</th><th>識別子</th><th>理由</th><th>日時</th><th></th></tr></thead>
@@ -607,6 +666,19 @@
         {% else %}
             <div class="empty-state"><svg class="ic ic-lg" aria-hidden="true"><use href="#i-calm"/></svg>非表示中のコメントはありません。</div>
         {% endif %}
+    </div>
+    {% endif %}
+
+    {% if is_admin %}
+    <div id="pause-view" class="view-panel">
+        <div class="view-head"><h1>画像アップロードの緊急停止</h1></div>
+        <div class="role-note">DM・グループの画像アップロードを一括で止めます。不正な大量アップロードなどが起きたときの応急処置用です。操作した人と理由は記録されます。</div>
+        <div class="panel direct">
+            <div class="p-state off" id="p-state">確認中…</div>
+            <div class="report-meta" id="p-meta"></div>
+            <label class="field" style="margin-top:14px"><span>理由(任意・200文字まで)</span><input type="text" id="p-reason" maxlength="200" autocomplete="off"></label>
+            <div class="direct-foot"><button type="button" class="btn-danger" id="p-go">画像アップロードを停止する</button></div>
+        </div>
     </div>
     {% endif %}
 
@@ -708,6 +780,65 @@
 </div>
 
 <script>
+    const REPORT_STATUS = '{{ status }}';
+    (function() {
+        var host = document.createElement('div'); host.id = 'toasts'; document.body.appendChild(host);
+        window.toast = function(t, kind) {
+            var d = document.createElement('div'); d.className = 'toast ' + (kind || 'ok'); d.setAttribute('role', 'status');
+            d.textContent = t; host.appendChild(d); setTimeout(function() { d.remove(); }, kind === 'err' ? 6000 : 3500);
+        };
+        window.notify = function(t) { toast(t, 'err'); };
+        window.ask = function(msg, o) {
+            o = o || {};
+            return new Promise(function(res) {
+                var prev = document.activeElement;
+                var bg = document.createElement('div'); bg.className = 'modal-bg';
+                var m = document.createElement('div'); m.className = 'modal'; m.setAttribute('role', 'dialog'); m.setAttribute('aria-modal', 'true');
+                var p = document.createElement('p'); p.textContent = msg; m.appendChild(p);
+                var inp = null;
+                if (o.input) { inp = document.createElement('input'); inp.type = 'text'; inp.maxLength = 300; inp.placeholder = o.input; m.appendChild(inp); }
+                var row = document.createElement('div'); row.className = 'modal-row';
+                var no = document.createElement('button'); no.type = 'button'; no.className = 'btn-reject'; no.textContent = 'キャンセル';
+                var ok = document.createElement('button'); ok.type = 'button'; ok.className = o.danger ? 'btn-danger' : 'btn-resolve'; ok.textContent = o.ok || '実行する';
+                row.appendChild(no); row.appendChild(ok); m.appendChild(row); bg.appendChild(m); document.body.appendChild(bg);
+                function key(e) { if (e.key === 'Escape') done(null); }
+                function done(v) { document.removeEventListener('keydown', key); bg.remove(); if (prev && prev.focus) prev.focus(); res(v); }
+                document.addEventListener('keydown', key);
+                no.onclick = function() { done(null); };
+                ok.onclick = function() { done({ note: inp ? inp.value : '' }); };
+                bg.addEventListener('click', function(e) { if (e.target === bg) done(null); });
+                (o.danger ? no : ok).focus();
+            });
+        };
+    })();
+    function refreshTitle() {
+        var t = document.querySelector('.view-tab[data-view="reports-view"] .count');
+        var n = t ? (parseInt(t.textContent, 10) || 0) : 0;
+        document.title = (n ? '(' + n + ') ' : '') + '管理ダッシュボード | talk-ch';
+    }
+    function setCount(view, delta) {
+        var t = document.querySelector('.view-tab[data-view="' + view + '"] .count'); if (!t) return;
+        var n = Math.max(0, (parseInt(t.textContent, 10) || 0) + delta);
+        t.textContent = n;
+        if (view === 'reports-view') t.classList.toggle('alert', n > 0);
+        refreshTitle();
+    }
+    function showEmpty(panel, text) {
+        var tb = panel.querySelector('.toolbar'); if (tb) tb.hidden = true;
+        var d = document.createElement('div'); d.className = 'empty-state'; d.textContent = text; panel.appendChild(d);
+    }
+    function removeReportCard(card) {
+        card.remove();
+        setCount('reports-view', REPORT_STATUS === 'open' ? -1 : 1);
+        if (window.updateBulk) updateBulk();
+        var p = document.getElementById('reports-view');
+        if (!p.querySelector('.report')) showEmpty(p, '該当する通報はありません。');
+    }
+    function removeRow(btn, view) {
+        btn.closest('tr').remove(); setCount(view, -1); toast('解除しました。');
+        var p = document.getElementById(view);
+        if (!p.querySelector('tbody tr')) { var w = p.querySelector('.list-wrap'); if (w) w.remove(); showEmpty(p, '該当するものはありません。'); }
+    }
     /* ---- 上段タブの切り替え（クライアント側のみ。両方のデータはサーバーで描画済み） ---- */
     document.querySelectorAll('.view-tab').forEach(function(btn) {
         btn.addEventListener('click', function() {
@@ -735,13 +866,13 @@
                 const data = await res.json();
                 if (data.success) {
                     const card = document.getElementById(`report-${id}`);
-                    if (card) card.remove();
+                    if (card) removeReportCard(card);
                 } else {
-                    alert(data.error || '更新に失敗しました。');
+                    notify(data.error || '更新に失敗しました。');
                     btn.disabled = false;
                 }
             } catch (e) {
-                alert('通信に失敗しました。');
+                notify('通信に失敗しました。');
                 btn.disabled = false;
             }
         });
@@ -761,7 +892,8 @@
         });
         return await res.json();
     }
-    function reloadKeepingTab(view) {
+    function reloadKeepingTab(view, msg) {
+        try { sessionStorage.setItem('adm_scroll', String(window.scrollY)); sessionStorage.setItem('adm_flash', msg || '完了しました。'); } catch (e) {}
         history.replaceState(null, '', '#' + view);
         location.reload();
     }
@@ -792,13 +924,13 @@
             else if (action === 'delete')  msg = (type === 'thread' ? 'このスレッドを削除します(スレ内のレスも全て消えます)。' : 'このコメントを完全に削除します。') + 'よろしいですか？';
             else if (action === 'ban')     msg = who + 'をBANします。会員ならアカウントが削除され、ゲストなら端末単位でBANされます。よろしいですか？';
             else                           msg = who + 'を' + daysVal + '日間サイレントBANします。よろしいですか？';
-            if (!confirm(msg)) return;
+            if (!(await ask(msg, { danger: action !== 'hide' && action !== 'restore' }))) return;
 
             const card = document.getElementById('report-' + reportId);
             const buttons = card ? card.querySelectorAll('button') : [btn];
             buttons.forEach(function(b) { b.disabled = true; });
             const fail = function(text) {
-                alert(text || '処理に失敗しました。');
+                notify(text || '処理に失敗しました。');
                 buttons.forEach(function(b) { b.disabled = false; });
             };
             try {
@@ -831,7 +963,7 @@
                 if (!data.success) return fail(data.error);
                 // 処理できたら、この通報は「対応済み」にして一覧から外す
                 try { await postJson('/api/admin/reports/' + reportId + '/status', { status: 'resolved' }); } catch (e) {}
-                if (card) card.remove();
+                if (card) removeReportCard(card);
             } catch (e) {
                 fail('通信に失敗しました。');
             }
@@ -894,7 +1026,7 @@
             if (type !== 'user' && !/^[0-9]+$/.test(target)) { show(false, 'IDは数字で入力してください。'); idIn.focus(); return; }
             const daysVal = parseInt(daysSel.value, 10);
             const note = noteIn ? noteIn.value.trim() : '';
-            const label = TYPE_NAME[type] + ' ' + target, who = WHO[type];
+            const label = (lastPreview && lastPreview.key === type + ':' + target) ? lastPreview.label : (TYPE_NAME[type] + ' ' + target), who = WHO[type];
 
             let msg;
             if (action === 'hide')                         msg = label + ' を非表示にします(管理者があとで復元できます)。よろしいですか？';
@@ -903,7 +1035,7 @@
             else if (action === 'delete')                  msg = label + ' を' + (type === 'thread' ? '削除します(スレ内のレスも全て消えます)。' : '完全に削除します。') + 'よろしいですか？';
             else if (action === 'ban')                     msg = label + ' の' + who + 'をBANします。会員ならアカウントが削除され、ゲストなら端末単位でBANされます。よろしいですか？';
             else                                           msg = label + ' の' + who + 'を' + daysVal + '日間サイレントBANします。よろしいですか？';
-            if (!confirm(msg)) return;
+            if (!(await ask(msg, { danger: action !== 'hide' && action !== 'restore' }))) return;
 
             goBtn.disabled = true;
             try {
@@ -934,6 +1066,27 @@
             }
             goBtn.disabled = false;
         });
+        var pv = document.getElementById('d-preview'), pt = null, lastPreview = null;
+        function loadPreview() {
+            clearTimeout(pt); lastPreview = null; pv.hidden = true;
+            var type = typeSel.value, id = idIn.value.trim();
+            if (!id || (type !== 'user' && !/^[0-9]+$/.test(id))) return;
+            pt = setTimeout(async function() {
+                try {
+                    var res = await fetch('/api/admin/describe?type=' + encodeURIComponent(type) + '&id=' + encodeURIComponent(id));
+                    if (!res.ok) return;
+                    var d = await res.json();
+                    if (!d.success || idIn.value.trim() !== id || typeSel.value !== type) return;
+                    lastPreview = { key: type + ':' + id, label: d.label };
+                    pv.textContent = '';
+                    var b = document.createElement('b'); b.textContent = d.label; pv.appendChild(b);
+                    if (d.excerpt) { var x = document.createElement('div'); x.className = 'report-detail'; x.textContent = d.excerpt; pv.appendChild(x); }
+                    pv.hidden = false;
+                } catch (e) {}
+            }, 350);
+        }
+        idIn.addEventListener('input', loadPreview); typeSel.addEventListener('change', loadPreview);
+        idIn.addEventListener('keydown', function(e) { if (e.key === 'Enter') goBtn.click(); });
         sync();
     })();
 
@@ -943,11 +1096,11 @@
             const decision = btn.dataset.decide, id = btn.dataset.id;
             let note = '';
             if (decision === 'approve') {
-                if (!confirm('この推薦を承認して、今すぐ実行します。よろしいですか？')) return;
+                if (!(await ask('この推薦を承認して、今すぐ実行します。よろしいですか？'))) return;
             } else {
-                const r = prompt('却下の理由(任意。空のままでも却下できます)');
-                if (r === null) return;
-                note = r.trim();
+                const r = await ask('この推薦を却下します。', { input: '却下の理由(任意)', ok: '却下する' });
+                if (!r) return;
+                note = (r.note || '').trim();
             }
             const card = document.getElementById('prop-' + id);
             const buttons = card ? card.querySelectorAll('button') : [btn];
@@ -955,13 +1108,13 @@
             try {
                 const data = await postJson('/api/admin/proposals/' + id + '/decide', { decision: decision, note: note });
                 if (!data.success) {
-                    alert(data.error || '処理に失敗しました。');
+                    notify(data.error || '処理に失敗しました。');
                     buttons.forEach(function(b) { b.disabled = false; });
                     return;
                 }
                 reloadKeepingTab('proposals-view');
             } catch (e) {
-                alert('通信に失敗しました。');
+                notify('通信に失敗しました。');
                 buttons.forEach(function(b) { b.disabled = false; });
             }
         });
@@ -970,18 +1123,18 @@
     /* ---- 開発部のサイレントBANの解除(管理者) ---- */
     document.querySelectorAll('button[data-release]').forEach(function(btn) {
         btn.addEventListener('click', async function() {
-            if (!confirm('このサイレントBANを解除します。よろしいですか？')) return;
+            if (!(await ask('このサイレントBANを解除します。よろしいですか？'))) return;
             btn.disabled = true;
             try {
                 const data = await postJson('/api/admin/shadow_release', { group: btn.dataset.release });
                 if (!data.success) {
-                    alert(data.error || '解除に失敗しました。');
+                    notify(data.error || '解除に失敗しました。');
                     btn.disabled = false;
                     return;
                 }
                 reloadKeepingTab('shadow-view');
             } catch (e) {
-                alert('通信に失敗しました。');
+                notify('通信に失敗しました。');
                 btn.disabled = false;
             }
         });
@@ -990,24 +1143,24 @@
     /* ---- 一覧からの個別解除(サイレントBAN / BAN) ---- */
     document.querySelectorAll('button[data-rel-shadow]').forEach(function(btn) {
         btn.addEventListener('click', async function() {
-            if (!confirm('このサイレントBANを解除します。よろしいですか？')) return;
+            if (!(await ask('このサイレントBANを解除します。よろしいですか？'))) return;
             btn.disabled = true;
             try {
                 const data = await postJson('/api/admin/shadow_release_key', { key: btn.dataset.relShadow });
-                if (!data.success) { alert(data.error || '解除に失敗しました。'); btn.disabled = false; return; }
-                reloadKeepingTab('shadow-all-view');
-            } catch (e) { alert('通信に失敗しました。'); btn.disabled = false; }
+                if (!data.success) { notify(data.error || '解除に失敗しました。'); btn.disabled = false; return; }
+                removeRow(btn, 'shadow-all-view');
+            } catch (e) { notify('通信に失敗しました。'); btn.disabled = false; }
         });
     });
     document.querySelectorAll('button[data-rel-ban]').forEach(function(btn) {
         btn.addEventListener('click', async function() {
-            if (!confirm('このBANを解除します。よろしいですか？')) return;
+            if (!(await ask('このBANを解除します。よろしいですか？'))) return;
             btn.disabled = true;
             try {
                 const data = await postJson('/api/admin/ban_release', { kind: btn.dataset.relBan, k1: btn.dataset.k1, k2: btn.dataset.k2 });
-                if (!data.success) { alert(data.error || '解除に失敗しました。'); btn.disabled = false; return; }
-                reloadKeepingTab('ban-all-view');
-            } catch (e) { alert('通信に失敗しました。'); btn.disabled = false; }
+                if (!data.success) { notify(data.error || '解除に失敗しました。'); btn.disabled = false; return; }
+                removeRow(btn, 'ban-all-view');
+            } catch (e) { notify('通信に失敗しました。'); btn.disabled = false; }
         });
     });
 
@@ -1015,8 +1168,8 @@
     document.querySelectorAll('button[data-hidden]').forEach(function(btn) {
         btn.addEventListener('click', async function() {
             const kind = btn.dataset.hidden, id = btn.dataset.id;
-            if (!confirm(kind === 'restore' ? 'このコメントを元に戻します。よろしいですか？'
-                                            : 'このコメントを完全に削除します。原文と画像は元に戻せません。よろしいですか？')) return;
+            if (!(await ask(kind === 'restore' ? 'このコメントを元に戻します。よろしいですか？'
+                                            : 'このコメントを完全に削除します。原文と画像は元に戻せません。よろしいですか？', { danger: kind !== 'restore' }))) return;
             const card = document.getElementById('hidden-' + id);
             const buttons = card ? card.querySelectorAll('button') : [btn];
             buttons.forEach(function(b) { b.disabled = true; });
@@ -1025,13 +1178,13 @@
                     ? await postJson('/api/admin/restore', { reply_id: id })
                     : await postJson('/api/admin/reply/' + encodeURIComponent(id) + '/delete');
                 if (!data.success) {
-                    alert(data.error || '処理に失敗しました。');
+                    notify(data.error || '処理に失敗しました。');
                     buttons.forEach(function(b) { b.disabled = false; });
                     return;
                 }
                 reloadKeepingTab('hidden-view');
             } catch (e) {
-                alert('通信に失敗しました。');
+                notify('通信に失敗しました。');
                 buttons.forEach(function(b) { b.disabled = false; });
             }
         });
@@ -1160,12 +1313,104 @@
     }
     {% endif %}
 
+    /* ---- 通報の絞り込み・一括操作・重複表示 ---- */
+    (function() {
+        var list = document.getElementById('reports-view');
+        var cards = [].slice.call(list.querySelectorAll('.report'));
+        if (!cards.length) return;
+        var q = document.getElementById('r-search'), chips = document.getElementById('r-chips'), type = '';
+        var bulk = document.getElementById('bulk'), bn = document.getElementById('bulk-n'), all = document.getElementById('r-all');
+        var seen = {};
+        cards.forEach(function(c) { var k = c.dataset.tkey; seen[k] = (seen[k] || 0) + 1; });
+        cards.forEach(function(c) {
+            var n = seen[c.dataset.tkey];
+            if (n > 1) { var b = document.createElement('span'); b.className = 'badge dup'; b.textContent = '同じ対象への通報 ' + n + '件'; c.querySelector('.report-head .report-time').before(b); }
+        });
+        function text(c) { return [].map.call(c.querySelectorAll('.report-head,.report-target,.report-detail,.report-meta'), function(e) { return e.textContent; }).join(' ').toLowerCase(); }
+        function picked() { return cards.filter(function(c) { return c.isConnected && !c.hidden && c.querySelector('.pick').checked; }); }
+        window.updateBulk = function() { var n = picked().length; bulk.hidden = !n; bn.textContent = n + '件選択中'; };
+        function apply() {
+            var s = q.value.trim().toLowerCase();
+            cards.forEach(function(c) { if (c.isConnected) c.hidden = !((!type || c.dataset.type === type) && (!s || text(c).indexOf(s) >= 0)); });
+            updateBulk();
+        }
+        q.addEventListener('input', apply);
+        chips.addEventListener('click', function(e) {
+            var b = e.target.closest('.chip'); if (!b) return;
+            type = b.dataset.t; [].forEach.call(chips.children, function(x) { x.classList.toggle('active', x === b); }); apply();
+        });
+        list.addEventListener('change', function(e) { if (e.target.classList.contains('pick') && e.target !== all) updateBulk(); });
+        all.addEventListener('change', function() {
+            cards.forEach(function(c) { if (c.isConnected && !c.hidden) c.querySelector('.pick').checked = all.checked; }); updateBulk();
+        });
+        bulk.addEventListener('click', async function(e) {
+            var b = e.target.closest('button[data-bulk]'); if (!b) return;
+            var sel = picked(); if (!sel.length) return;
+            if (!(await ask(sel.length + '件の通報を「' + b.textContent.trim() + '」にします。', {}))) return;
+            var btns = bulk.querySelectorAll('button'), fail = 0;
+            btns.forEach(function(x) { x.disabled = true; });
+            for (var i = 0; i < sel.length; i++) {
+                try {
+                    var d = await postJson('/api/admin/reports/' + sel[i].id.replace('report-', '') + '/status', { status: b.dataset.bulk });
+                    if (d.success) removeReportCard(sel[i]); else fail++;
+                } catch (err) { fail++; }
+            }
+            btns.forEach(function(x) { x.disabled = false; }); all.checked = false; updateBulk();
+            if (fail) notify(fail + '件は更新できませんでした。'); else toast('更新しました。');
+        });
+    })();
+
+    document.querySelectorAll('input[data-filter]').forEach(function(i) {
+        i.addEventListener('input', function() {
+            var s = i.value.trim().toLowerCase();
+            document.querySelectorAll(i.dataset.filter).forEach(function(r) { r.hidden = !!s && r.textContent.toLowerCase().indexOf(s) < 0; });
+        });
+    });
+
+    /* ---- 画像アップロードの緊急停止(管理者) ---- */
+    (function() {
+        var chip = document.getElementById('pause-chip'), st = document.getElementById('p-state');
+        if (!chip || !st) return;
+        var paused = false, btn = document.getElementById('p-go'), rs = document.getElementById('p-reason'), meta = document.getElementById('p-meta');
+        function render(d) {
+            paused = !!d.paused; chip.hidden = !paused;
+            st.textContent = paused ? '停止中' : '通常どおり使えます'; st.className = 'p-state ' + (paused ? 'on' : 'off');
+            btn.textContent = paused ? '停止を解除する' : '画像アップロードを停止する'; btn.className = paused ? 'btn-resolve' : 'btn-danger';
+            meta.textContent = d.updated_at ? ('最終操作: ' + (d.updated_by || '不明') + '(UTC ' + d.updated_at + ')' + (d.reason ? ' / 理由: ' + d.reason : '')) : '';
+        }
+        fetch('/api/admin/dm_image_pause').then(function(r) { return r.json(); }).then(function(d) { if (d.success) render(d); else st.textContent = '状態を取得できませんでした'; }).catch(function() { st.textContent = '状態を取得できませんでした'; });
+        chip.addEventListener('click', function(e) { e.preventDefault(); document.querySelector('.view-tab[data-view="pause-view"]').click(); });
+        btn.addEventListener('click', async function() {
+            var want = !paused;
+            var r = await ask(want ? '画像アップロードを停止します。停止中は、DM・グループで新しい画像を送れなくなります。' : '画像アップロードの停止を解除します。', { danger: want, ok: want ? '停止する' : '解除する' });
+            if (!r) return;
+            btn.disabled = true;
+            try {
+                var d = await postJson('/api/admin/dm_image_pause', { paused: want, reason: rs.value.trim() });
+                if (!d.success) notify(d.error || '切り替えに失敗しました。');
+                else { toast(want ? '停止しました。' : '解除しました。'); rs.value = ''; render({ paused: want, updated_by: 'あなた', updated_at: '', reason: '' }); }
+            } catch (e) { notify('通信に失敗しました。'); }
+            btn.disabled = false;
+        });
+    })();
+
+    document.getElementById('refresh').addEventListener('click', function() {
+        var a = document.querySelector('.view-tab.active'); reloadKeepingTab(a ? a.dataset.view : 'reports-view', '更新しました。');
+    });
+    refreshTitle();
+
     /* ---- 再読み込み後に、開いていたタブへ戻す ---- */
     (function() {
         const view = (location.hash || '').replace('#', '');
         const tab = view && document.querySelector('.view-tab[data-view="' + view + '"]');
         if (tab) tab.click();
     })();
+    try {
+        var y = sessionStorage.getItem('adm_scroll'), f = sessionStorage.getItem('adm_flash');
+        sessionStorage.removeItem('adm_scroll'); sessionStorage.removeItem('adm_flash');
+        if (y) window.scrollTo(0, parseInt(y, 10) || 0);
+        if (f) toast(f);
+    } catch (e) {}
 </script>
 </body>
 </html>
