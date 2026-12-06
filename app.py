@@ -1,5 +1,5 @@
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse, HTMLResponse, RedirectResponse, PlainTextResponse, Response
+from fastapi.responses import JSONResponse, HTMLResponse, RedirectResponse, PlainTextResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
@@ -9304,6 +9304,7 @@ MARKET_BUY_ERR = {
     'already_purchased': 'この商品は購入済みです。',
     'own_item': '自分が出品した商品は購入できません。',
     'not_found': '商品が見つかりません(削除された可能性があります)。',
+    'no_content': 'この商品は購入者に渡す内容が未設定のため、購入できません。',
     'server_error': 'サーバーエラーが発生しました。時間をおいて再度お試しください。',
 }
 
@@ -9375,6 +9376,55 @@ async def _market_handle_font_file(form, required=False):
     return f"{R2_PUBLIC_URL.rstrip('/')}/{key}", None
 
 
+async def _market_handle_secret_file(form, member_id, exclude_item_id=None, check_daily=True):
+    """デジタル商品の購入者限定ファイル('secret_file')を検証してR2に保存する。
+    戻り値: (info, err)。info = {'key','name','size'} / ファイル未選択なら (None, None)。
+    err は画面に出す日本語の文言。"""
+    upload = form.get('secret_file')
+    if upload is None or not getattr(upload, 'filename', ''):
+        return None, None
+    raw_name = upload.filename or ''
+    if not market_service.is_allowed_secret_file(raw_name):
+        return None, 'ファイル形式は zip / pdf / txt / md / csv / json / 画像 / フォントのみ対応しています。'
+    max_bytes = market_service.SECRET_FILE_MAX_BYTES
+    contents = await upload.read(max_bytes + 1)
+    if len(contents) > max_bytes:
+        return None, f'ファイルは{max_bytes // (1024 * 1024)}MB以下にしてください。'
+    if not contents:
+        return None, 'ファイルが空です。'
+    if not market_service.file_matches_extension(raw_name, contents[:32]):
+        return None, 'ファイルの中身が拡張子と一致しません。'
+    limit_err = await market_service.seller_limit_error(
+        member_id, len(contents), exclude_item_id=exclude_item_id, check_daily=check_daily)
+    if limit_err:
+        return None, limit_err
+    ext = os.path.splitext(raw_name)[1].lower()
+    key = f"market/private/{uuid.uuid4().hex}{ext}"
+    try:
+        await run_in_threadpool(
+            s3_client.put_object,
+            Bucket=R2_BUCKET_NAME,
+            Key=key,
+            Body=contents,
+            ContentType='application/octet-stream',
+            CacheControl='private, no-store',
+        )
+    except Exception as e:
+        print(f"取引所限定ファイルのアップロードエラー: {e}")
+        return None, 'ファイルのアップロードに失敗しました。時間をおいて再度お試しください。'
+    return {'key': key, 'name': market_service.clean_file_name(raw_name), 'size': len(contents)}, None
+
+
+async def _market_delete_r2_key(key):
+    """R2のオブジェクトを消す(失敗しても処理は止めない)。"""
+    if not key:
+        return
+    try:
+        await run_in_threadpool(s3_client.delete_object, Bucket=R2_BUCKET_NAME, Key=key)
+    except Exception as e:
+        print(f"取引所ファイル削除エラー: {e}")
+
+
 async def _market_handle_image(form, required=False):
     """フォームの 'image' を検証して R2 に保存し、(url, err) を返す。"""
     upload = form.get('image')
@@ -9435,11 +9485,17 @@ def _market_validate_form(form, allowed_types):
     if item_type == 'proxy':
         secret_url = (form.get('secret_url') or '').strip()
         if not secret_url.startswith(('http://', 'https://')) or len(secret_url) > 500:
-            return None, 'WebプロキシのURLが不正です。http(s):// で始まる500文字以内のURLを入力してください。'
-    return {
+            return None, '限定URLが不正です。http(s):// で始まる500文字以内のURLを入力してください。'
+    secret_text = ''
+    if item_type == 'other':
+        secret_text = market_service.clean_secret_text(form.get('secret_text'))
+    values = {
         'item_type': item_type, 'title': title, 'description': description,
         'price': price, 'secret_url': secret_url,
-    }, None
+    }
+    if item_type == 'other':
+        values['secret_text'] = secret_text
+    return values, None
 
 
 # =========================
@@ -9583,11 +9639,31 @@ async def market_sell_submit(request: Request):
         if font_err:
             return _market_redirect('/market/sell', err=MARKET_IMG_ERR[font_err])
 
+    # 1日の出品数の上限(種別を問わず)
+    limit_err = await market_service.seller_limit_error(member_id, 0)
+    if limit_err:
+        return _market_redirect('/market/sell', err=limit_err)
+
+    # デジタル商品: 渡す内容(テキストまたはファイル)が必須。ファイルはここでR2へ保存する。
+    file_kwargs = {}
+    if values['item_type'] == 'other':
+        up = form.get('secret_file')
+        has_file = bool(up is not None and getattr(up, 'filename', ''))
+        content_err = market_service.content_error('other', values.get('secret_text'), None, has_new_file=has_file)
+        if content_err:
+            return _market_redirect('/market/sell', err=content_err)
+        finfo, ferr = await _market_handle_secret_file(form, member_id)
+        if ferr:
+            return _market_redirect('/market/sell', err=ferr)
+        if finfo:
+            file_kwargs = {'secret_file_key': finfo['key'], 'secret_file_name': finfo['name'],
+                           'secret_file_size': finfo['size']}
+
     # 18歳以上のコンテンツか(出品者の自己申告)。運営が後から設定することもできる。
     item_id = await market_service.create_item(
         seller_user_id=member_id, is_official=False,
         image_url=image_url, asset_url=asset_url,
-        is_adult=bool(form.get('is_adult')), **values
+        is_adult=bool(form.get('is_adult')), **file_kwargs, **values
     )
     return _market_redirect(f'/market/item/{item_id}', ok='出品しました。')
 
@@ -9783,6 +9859,35 @@ async def market_edit_submit(request: Request, item_id: int):
     else:
         values['secret_url'] = None
 
+    # デジタル商品: 限定テキスト・ファイルの更新(空欄・未選択なら既存のまま)
+    other_kwargs = {}
+    old_file_key = None
+    if item['item_type'] == 'other':
+        full_now = await market_service.get_item_full(item_id)
+        up = form.get('secret_file')
+        has_new_file = bool(up is not None and getattr(up, 'filename', ''))
+        new_text = values.get('secret_text') or ''
+        clear_text = bool(form.get('clear_secret_text')) and not new_text
+        clear_file = bool(form.get('clear_secret_file')) and not has_new_file
+        # 削除チェック後の状態でも、渡す内容が残るかを確認する
+        remain = dict(full_now or {})
+        if clear_text:
+            remain['secret_text'] = ''
+        if clear_file:
+            remain['secret_file_key'] = ''
+        content_err = market_service.content_error('other', new_text, None, has_new_file=has_new_file, existing=remain)
+        if content_err:
+            return _market_redirect(f'/market/item/{item_id}/edit', err=content_err)
+        finfo, ferr = await _market_handle_secret_file(form, member_id, exclude_item_id=item_id, check_daily=False)
+        if ferr:
+            return _market_redirect(f'/market/item/{item_id}/edit', err=ferr)
+        other_kwargs = {'secret_text': new_text, 'clear_secret_text': clear_text, 'clear_secret_file': clear_file}
+        if finfo:
+            other_kwargs.update(secret_file_key=finfo['key'], secret_file_name=finfo['name'],
+                                secret_file_size=finfo['size'])
+        if finfo or clear_file:
+            old_file_key = (full_now or {}).get('secret_file_key')
+
     # フォント商品はフォントファイルも差し替え可能(未選択なら既存のまま)
     asset_url = None
     if item['item_type'] == 'font':
@@ -9803,8 +9908,11 @@ async def market_edit_submit(request: Request, item_id: int):
         item_id,
         title=values['title'], description=values['description'], price=values['price'],
         image_url=image_url, secret_url=values['secret_url'], asset_url=asset_url,
-        is_adult=adult_arg,
+        is_adult=adult_arg, **other_kwargs,
     )
+    # 差し替え・削除で不要になった古いファイルをR2から消す
+    if old_file_key:
+        await _market_delete_r2_key(old_file_key)
     return _market_redirect(f'/market/item/{item_id}', ok='商品を更新しました。')
 
 
@@ -9869,8 +9977,39 @@ async def market_delete(request: Request, item_id: int):
         return text_resp("権限がありません。", 403)
     await market_service.set_status(item_id, 'removed')
     if is_moderator and not is_own:
+        # 通報対応などで運営が取り下げた商品は、限定ファイルの配布も止める(R2からも削除)
+        await _market_delete_r2_key(await market_service.purge_secret_file(item_id))
         return _market_redirect('/market', ok=f'「{item["title"]}」を管理者として削除しました。')
     return _market_redirect('/market', ok='商品を削除しました。')
+
+
+@app.get('/market/item/{item_id}/download')
+async def market_download(request: Request, item_id: int):
+    """デジタル商品の限定ファイルのダウンロード。購入者・出品者・管理者だけが取得できる。
+    ブラウザで開かれて実行されないよう、常に保存扱い・型の自動判別なしで返す。"""
+    if not is_member_logged_in(request):
+        return RedirectResponse(url='/login', status_code=303)
+    member_id = request.session.get('member_id')
+    public_id = await get_member_public_id(request)
+    if public_id and await is_banned_member_public_id(public_id):
+        return text_resp("利用できません。", 403)
+    target = await market_service.get_download_target(item_id, member_id, _is_market_admin(request))
+    if not target:
+        return text_resp("ファイルが見つかりません。", 404)
+    try:
+        obj = await run_in_threadpool(s3_client.get_object, Bucket=R2_BUCKET_NAME, Key=target['key'])
+    except Exception as e:
+        print(f"取引所ファイル取得エラー (item={item_id}): {e}")
+        return text_resp("ファイルが見つかりません。", 404)
+    body = obj['Body']
+    headers = {
+        'Content-Disposition': "attachment; filename*=UTF-8''" + quote(target['name']),
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'private, no-store',
+    }
+    if obj.get('ContentLength') is not None:
+        headers['Content-Length'] = str(obj['ContentLength'])
+    return StreamingResponse(body.iter_chunks(64 * 1024), media_type='application/octet-stream', headers=headers)
 
 
 @app.post('/market/item/{item_id}/review')
