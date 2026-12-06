@@ -730,7 +730,6 @@
                 padding: 8px max(12px, env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px)) !important;
                 gap: 6px;
             }
-            .footer-area textarea { min-height: 56px; }
             /* 文字を打っている間は広告をたたんで、レスが読める高さを確保する */
             .footer-area:focus-within .ad-item-sp { display: none; }
 
@@ -751,10 +750,65 @@
             }
         }
 
-        /* 入力欄の文字は16px以上にする(iPhoneは16px未満の入力欄をタップすると画面を勝手に拡大する。種類を問わず全部が対象) */
+        /* 入力欄の文字は16pxにする(iPhoneは16px未満の入力欄をタップすると画面を勝手に拡大するため)。
+           そのかわり行間・余白・高さを詰めて、見た目はコンパクトにする。 */
         @media (max-width: 900px), (pointer: coarse) {
             input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="color"]),
-            textarea, select { font-size: 16px !important; }
+            textarea, select { font-size: 16px !important; line-height: 1.3 !important; }
+        }
+
+        /* 書き込み欄: 1段目=名前+添付した画像 / 2段目=＋(画像)・入力欄・送信 */
+        .reply-top { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; min-height: 28px; }
+        .reply-name { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; font-size: 11px; color: var(--text-muted); }
+        .reply-name input { width: 100%; max-width: 150px; height: 28px; box-sizing: border-box; padding: 1px 8px; font-size: 12px; }
+        .reply-attached { display: flex; align-items: center; gap: 6px; margin-left: auto; flex: none; }
+        .reply-row { display: flex; align-items: flex-end; gap: 8px; }
+        .reply-file { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none; }
+        .attach-btn {
+            flex: none; width: 40px; height: 40px; box-sizing: border-box; border-radius: 50%;
+            display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+            color: var(--text-muted); background: transparent; border: 1px solid var(--border-color);
+            transition: color .12s, border-color .12s, background .12s, transform .12s;
+        }
+        .attach-btn { background: rgba(15, 23, 42, 0.18); border-color: rgba(255, 255, 255, 0.28); }
+        html[data-theme="light"] .attach-btn { background: rgba(255, 255, 255, 0.3); border-color: rgba(255, 255, 255, 0.7); }
+        .attach-btn:hover { color: var(--accent-color); border-color: var(--accent-color); }
+        .attach-btn:active { transform: scale(0.94); }
+        .reply-file:focus-visible + .attach-btn, .attach-btn:focus-within { outline: 2px solid var(--accent-color); outline-offset: 2px; }
+        .reply-ta {
+            flex: 1; min-width: 0; display: block; box-sizing: border-box; resize: none;
+            min-height: 40px; max-height: 120px; padding: 9px 12px; border-radius: 12px; font-size: 13px; line-height: 1.4;
+        }
+        .reply-row .submit-btn { align-self: flex-end; height: 40px; }
+        @media (min-width: 768px) {
+            .reply-ta { min-height: 48px; }
+            .reply-row .submit-btn { height: 48px; }
+            .attach-btn { height: 48px; width: 48px; }
+        }
+        @media (max-width: 900px), (pointer: coarse) {
+            .reply-name input { font-size: 16px !important; }
+        }
+
+        /* 「書き込む」ボタン */
+        .submit-btn {
+            flex: 0 0 auto; align-self: stretch;
+            display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+            font: inherit; font-size: 13px; font-weight: 700; letter-spacing: .04em;
+            padding: 6px 18px; border: none; border-radius: 10px; cursor: pointer; white-space: nowrap;
+            color: #0f172a;
+            background: linear-gradient(135deg, var(--accent-color), var(--accent-hover));
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+            transition: transform .12s ease, box-shadow .12s ease, filter .12s ease;
+        }
+        html[data-theme="light"] .submit-btn { color: #fff; }
+        .submit-btn-icon { flex: none; transition: transform .18s ease; }
+        .submit-btn:hover:not(:disabled) { filter: brightness(1.08); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.28); }
+        .submit-btn:hover:not(:disabled) .submit-btn-icon { transform: translate(2px, -2px); }
+        .submit-btn:active:not(:disabled) { transform: scale(0.96); }
+        .submit-btn:focus-visible { outline: 2px solid var(--text-main); outline-offset: 2px; }
+        .submit-btn:disabled { opacity: .55; cursor: default; box-shadow: none; }
+        @media (max-width: 767px) {
+            .submit-btn { padding: 6px 16px; }
         }
 
         /* ============================================================
@@ -943,19 +997,25 @@
             <div style="position:absolute; left:-9999px; width:1px; height:1px; overflow:hidden;" aria-hidden="true">
                 <label>空のままにしてください <input type="text" name="hp_x9" tabindex="-1" autocomplete="off" data-lpignore="true" data-1p-ignore></label>
             </div>
-            <div style="display: flex; align-items: stretch; gap: 8px; margin-bottom: 4px;">
-                <div style="display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; justify-content: center;">
-                    <label style="font-size: 11px; color: var(--text-muted); display: flex; align-items: center; gap: 4px;">名前: <input type="text" name="author" style="width: 120px; font-size: 11px; padding: 2px 6px;" value="名無しさん"></label>
-                    <div style="display: flex; align-items: center; gap: 6px;">
-                        <label style="font-size: 11px; color: var(--text-muted); display: flex; align-items: center; gap: 4px;">画像: <input type="file" name="image" accept="image/*" style="font-size: 10px; color: var(--text-muted); max-width: 160px;"></label>
-                        <img id="reply-image-preview" alt="選択した画像" hidden>
-                        <button type="button" id="reply-image-clear" class="reply-image-clear" hidden>✕ 取り消し</button>
-                    </div>
+            <div class="reply-top">
+                <label class="reply-name">名前
+                    <input type="text" name="author" value="名無しさん" autocomplete="off" maxlength="40">
+                </label>
+                <div class="reply-attached">
+                    <img id="reply-image-preview" alt="選択した画像" hidden>
+                    <button type="button" id="reply-image-clear" class="reply-image-clear" hidden aria-label="画像の添付を取り消す">✕ 取り消し</button>
                 </div>
-                <button type="submit" id="submit-btn" title="Ctrl + Enterで送信" style="flex: 0 0 auto; align-self: stretch; font-size: 13px; font-weight: 700; padding: 6px 18px; background: var(--accent-color); color: #0f172a; border: none; border-radius: 6px; cursor: pointer; white-space: nowrap;">書き込む</button>
             </div>
-            <div>
-                <textarea name="content" rows="2" style="width: 100%; box-sizing: border-box; font-size: 12px; resize: none;" placeholder="メッセージを入力...（Ctrl + Enterで送信）"></textarea>
+            <div class="reply-row">
+                <label class="attach-btn" for="reply-image-input" title="画像を添付" aria-label="画像を添付">
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                </label>
+                <input type="file" name="image" id="reply-image-input" accept="image/*" class="reply-file">
+                <textarea name="content" rows="1" class="reply-ta" placeholder="メッセージを入力...（Ctrl + Enterで送信）"></textarea>
+                <button type="submit" id="submit-btn" class="submit-btn" title="Ctrl + Enterで送信">
+                    <svg class="submit-btn-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4 20-7z"/></svg>
+                    <span>書き込む</span>
+                </button>
             </div>
         </form>
 
@@ -2443,6 +2503,42 @@ window.MY_PUBLIC_ID = {{ ((current_member.public_id if current_member else '') o
         new ResizeObserver(stick).observe(c);
     }
     window.addEventListener('resize', function () { setH(); stick(); });
+})();
+</script>
+<script>
+(function () {
+    // スマホ: 書き込み欄は文章の長さに合わせて伸びる(PCは高さ固定のまま)。
+    //  ・タップしていない間は最大4行まで(それ以上は途中まで見える)
+    //  ・タップ(入力中)すると、全部が見えるところまで広がる(画面の約4割まで。それ以上は欄の中でスクロール)
+    var ta = document.querySelector('#bbsForm textarea[name="content"]');
+    if (!ta || !window.matchMedia) return;
+    var mq = window.matchMedia('(max-width: 767px)');
+    var COLLAPSED_MAX = 120;
+    function expandedMax() {
+        var vh = (window.visualViewport && window.visualViewport.height) || window.innerHeight;
+        return Math.max(COLLAPSED_MAX, Math.floor(vh * 0.4));
+    }
+    function grow() {
+        ta.style.height = 'auto';
+        if (!mq.matches) { ta.style.height = ''; ta.style.maxHeight = ''; return; }
+        var cap = (document.activeElement === ta) ? expandedMax() : COLLAPSED_MAX;
+        ta.style.maxHeight = cap + 'px';
+        ta.style.height = Math.min(ta.scrollHeight, cap) + 'px';
+    }
+    ta.addEventListener('focus', function () { grow(); });
+    ta.addEventListener('blur', function () { grow(); ta.scrollTop = 0; });
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', grow);
+    ta.addEventListener('input', grow);
+    window.addEventListener('resize', grow);
+    window.addEventListener('load', grow);
+    setTimeout(grow, 0);   // 復元された下書きの分
+    // 投稿成功後(中身を空にした後)に呼ばれる関数を包んで、高さも元に戻す
+    var orig = window.resetReplyImage;
+    window.resetReplyImage = function () {
+        var r = orig ? orig.apply(this, arguments) : undefined;
+        requestAnimationFrame(grow);
+        return r;
+    };
 })();
 </script>
 </body>
