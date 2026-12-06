@@ -29,7 +29,7 @@ import os
 import re
 import secrets
 import time
-from urllib.parse import quote
+from urllib.parse import parse_qsl, quote, urlencode
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
@@ -62,6 +62,48 @@ DELETE_LOG_DDL = """CREATE TABLE IF NOT EXISTS admin_delete_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts TEXT NOT NULL, staff_name TEXT, member_id TEXT, ip TEXT,
     tbl TEXT NOT NULL, pk TEXT NOT NULL, row_json TEXT)"""
+
+APP_MANAGED_TABLES = {"users", "threads", "replies", "market_items"}
+_LIST_KEYS = ("col", "val", "op", "before")
+
+
+def _app_note(table) -> str:
+    if table not in APP_MANAGED_TABLES:
+        return ""
+    return ("<div class='warn'>この表は、管理画面の「直接対応」や通報からの削除だと関連するデータも一緒に整理されます。"
+            "ここで消すと、関連する行が残ることがあります。</div>")
+
+
+def _list_qs(src) -> str:
+    """一覧の絞り込み・ページ位置だけを取り出して、戻り先用のクエリ文字列にする。"""
+    return urlencode([(k, str(src.get(k, ""))[:200]) for k in _LIST_KEYS if str(src.get(k, "")) != ""])
+
+
+def _clean_ret(ret) -> str:
+    return urlencode([(k, v[:200]) for k, v in parse_qsl(str(ret or "")[:600]) if k in _LIST_KEYS and v != ""])
+
+
+def _back_url(table, ret) -> str:
+    q = _clean_ret(ret)
+    return f"/admin/db/{quote(table)}" + (("?" + q) if q else "")
+
+
+_LIST_JS = r"""<script>(function(){var a=document.getElementById('all'),box=[].slice.call(document.querySelectorAll('.sel')),last=-1,cnt=document.getElementById('cnt');
+function upd(){var n=box.filter(function(c){return c.checked;}).length;if(cnt)cnt.textContent=n?n+'件選択中':'';var s=document.querySelector('button.del[value=selected]');if(s)s.disabled=!n;}
+if(a)a.addEventListener('change',function(){box.forEach(function(c){c.checked=a.checked;});upd();});
+box.forEach(function(c,i){c.addEventListener('click',function(e){if(e.shiftKey&&last>=0){var lo=Math.min(i,last),hi=Math.max(i,last);for(var k=lo;k<=hi;k++)box[k].checked=c.checked;}last=i;upd();});});upd();})();</script>"""
+_EDIT_JS = r"""<script>(function(){var f=document.getElementById('f'),chn=document.getElementById('chn');
+function nullcb(t){return f.querySelector('[name="n_'+t.name.slice(2)+'"]');}
+function isChg(t){var cb=nullcb(t),toNull=cb&&cb.checked,was=t.dataset.null==='1';return toNull?!was:(was?t.value!=='':t.value!==t.dataset.old);}
+function size(t){t.style.height='auto';t.style.height=Math.min(t.scrollHeight+2,360)+'px';}
+function mark(){var n=0;f.querySelectorAll('textarea[name^=f_]').forEach(function(t){var c=isChg(t);t.classList.toggle('chg',c);if(c)n++;});if(chn)chn.textContent=n?n+'項目を変更中':'';}
+f.querySelectorAll('textarea[name^=f_]').forEach(function(t){size(t);t.addEventListener('input',function(){var cb=nullcb(t);if(cb&&t.value!=='')cb.checked=false;size(t);mark();});});
+f.querySelectorAll('input[name^=n_]').forEach(function(c){c.addEventListener('change',mark);});mark();
+f.addEventListener('submit',function(e){var ch=[];f.querySelectorAll('textarea[name^=f_]').forEach(function(t){if(!isChg(t))return;var n=t.name.slice(2),cb=nullcb(t);ch.push(n+': '+t.dataset.old+' → '+((cb&&cb.checked)?'NULL':t.value));});
+if(!ch.length){alert('変更がありません');e.preventDefault();return;}
+if(!confirm('次の内容で書き換えます:\n\n'+ch.join('\n')))e.preventDefault();});})();</script>"""
+_TABLE_JS = ("<script>var f=document.getElementById('tf');f.addEventListener('input',function(){var s=f.value.trim().toLowerCase();"
+             "document.querySelectorAll('.tl li').forEach(function(li){li.hidden=!!s&&li.textContent.toLowerCase().indexOf(s)<0;});});</script>")
 
 
 def init(get_conn, lock, client_ip, verify_pw):
@@ -105,21 +147,28 @@ def _e(v) -> str:
 
 
 CSS = """
-body{font-family:system-ui,-apple-system,'Hiragino Sans',sans-serif;margin:0;padding:12px;background:#f6f7f9;color:#1a1d21}
-a{color:#0b63c5} h1{font-size:1.15rem;margin:.2rem 0 .8rem} .bar{margin-bottom:10px;font-size:.9rem}
-.wrap{overflow-x:auto;background:#fff;border:1px solid #d9dde3;border-radius:8px}
-table{border-collapse:collapse;font-size:.85rem;min-width:100%} th,td{padding:6px 9px;border-bottom:1px solid #eceff3;text-align:left;vertical-align:top;white-space:nowrap}
-th{background:#f0f2f5;position:sticky;top:0} td.m{color:#8a919b} td.n{color:#8a919b;font-style:italic}
-.tag{display:inline-block;font-size:.72rem;padding:1px 7px;border-radius:9px;background:#e8f0fe;color:#0b63c5;margin-left:6px}
-.tag.ro{background:#eee;color:#666} .warn{background:#fff4e5;border:1px solid #f3c27a;padding:8px 10px;border-radius:6px;margin:8px 0;font-size:.88rem}
-.err{background:#fdecea;border:1px solid #f1a9a0;padding:8px 10px;border-radius:6px;margin:8px 0;font-size:.9rem}
-.ok{background:#e9f7ef;border:1px solid #9ad3b1;padding:8px 10px;border-radius:6px;margin:8px 0;font-size:.9rem}
-label{display:block;font-weight:600;margin-top:12px;font-size:.88rem} label small{font-weight:400;color:#6b7280}
-textarea,input[type=text],input[type=password]{width:100%;box-sizing:border-box;padding:8px;border:1px solid #c5cbd3;border-radius:6px;font:inherit;background:#fff}
-textarea{min-height:2.6em} .dis{background:#eef0f3;color:#6b7280}
-button{padding:9px 18px;border:0;border-radius:6px;background:#0b63c5;color:#fff;font:inherit;cursor:pointer;margin-top:14px}
-form.s input[type=text]{width:auto} .pg{margin-top:10px}
-button.del{background:#c62828} button.sub{background:#6b7280} td.c,th.c{width:1%;text-align:center}
+:root{color-scheme:dark}
+body{font-family:system-ui,-apple-system,'Hiragino Sans','Yu Gothic UI',Meiryo,sans-serif;margin:0;padding:14px;background:#121314;color:#ecece9;line-height:1.6}
+a{color:#6fb3a8} h1{font-size:1.15rem;margin:.2rem 0 .8rem} h1 small{color:#9a9fa5;font-weight:400} .bar{margin-bottom:12px;font-size:.9rem;color:#6c7177}
+.wrap{overflow-x:auto;background:#1b1d1f;border:1px solid #2d3135;border-radius:10px}
+table{border-collapse:collapse;font-size:.85rem;min-width:100%} th,td{padding:7px 10px;border-bottom:1px solid #232629;text-align:left;vertical-align:top;white-space:nowrap}
+th{background:#25282b;position:sticky;top:0;color:#9a9fa5} tr:hover td{background:#202326} td.m,td.n{color:#6c7177} td.n{font-style:italic}
+.tag{display:inline-block;font-size:.72rem;padding:1px 8px;border-radius:9px;background:rgba(111,179,168,.14);color:#6fb3a8;margin-left:6px}
+.tag.ro{background:#2a2d31;color:#9a9fa5} .tag.no{background:rgba(224,168,74,.14);color:#e0a84a}
+.warn,.err,.ok{padding:8px 12px;border-radius:8px;margin:8px 0;font-size:.88rem}
+.warn{background:rgba(224,168,74,.1);border:1px solid rgba(224,168,74,.4)} .err{background:rgba(229,100,95,.12);border:1px solid rgba(229,100,95,.5)} .ok{background:rgba(98,192,138,.12);border:1px solid rgba(98,192,138,.45)}
+label{display:block;font-weight:600;margin-top:12px;font-size:.88rem} label small{font-weight:400;color:#9a9fa5}
+textarea,input[type=text],input[type=password],input[type=search],select{width:100%;box-sizing:border-box;padding:8px;border:1px solid #3a3f44;border-radius:8px;font:inherit;background:#121314;color:#ecece9}
+textarea{min-height:2.6em;resize:vertical} .dis{background:#1b1d1f;color:#6c7177} code{background:#25282b;padding:1px 6px;border-radius:5px}
+button{padding:9px 18px;border:0;border-radius:8px;background:#6fb3a8;color:#04121c;font:inherit;font-weight:700;cursor:pointer;margin-top:14px}
+button.del{background:#e5645f;color:#fff} button.sub{background:#6b7280;color:#fff} button:disabled{opacity:.4;cursor:not-allowed}
+form.s{display:flex;gap:8px;flex-wrap:wrap;align-items:center} form.s select,form.s input[type=text]{width:auto} .pg{margin-top:12px} td.c,th.c{width:1%;text-align:center}
+.tl{list-style:none;padding:0;margin:12px 0;display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px}
+.tl li{background:#1b1d1f;border:1px solid #2d3135;border-radius:10px;padding:10px 12px;word-break:break-all} .tl a{text-decoration:none;font-weight:700}
+.chg{border-color:#e0a84a !important;background:#2a2417 !important} .cnt{color:#9a9fa5;margin-left:10px;font-size:.85rem}
+.foot{position:sticky;bottom:0;background:#121314;border-top:1px solid #2d3135;margin:18px -14px 0;padding:10px 14px 14px}
+.kv th{width:1%;background:transparent;position:static} .kv td{white-space:pre-wrap;word-break:break-word}
+@media(max-width:640px){button{padding:12px 18px}}
 """
 SEC_HEADERS = {
     "Cache-Control": "no-store", "X-Robots-Tag": "noindex", "Referrer-Policy": "no-referrer",
@@ -132,7 +181,7 @@ SEC_HEADERS = {
 def _page(title: str, body: str, status: int = 200) -> HTMLResponse:
     doc = (f"<!doctype html><html lang='ja'><head><meta charset='utf-8'>"
            f"<meta name='viewport' content='width=device-width,initial-scale=1'>"
-           f"<meta name='robots' content='noindex,nofollow'><title>{_e(title)}</title><style>{CSS}</style></head>"
+           f"<meta name='robots' content='noindex,nofollow'><meta name='color-scheme' content='dark'><title>{_e(title)}</title><style>{CSS}</style></head>"
            f"<body><div class='bar'><a href='/admin'>← 管理画面</a> / <a href='/admin/db'>データベース</a></div>{body}</body></html>")
     return HTMLResponse(doc, status_code=status, headers=dict(SEC_HEADERS))
 
@@ -196,11 +245,12 @@ async def db_tables(request: Request):
     async with _lock:
         names = await _tables(conn)
     items = "".join(
-        f"<li><a href='/admin/db/{quote(n)}'>{_e(n)}</a>"
-        f"<span class='tag{' ro' if n in READONLY_TABLES else ''}'>{'閲覧のみ' if n in READONLY_TABLES else '編集可'}</span></li>"
+        f"<li><a href='/admin/db/{quote(n)}'>{_e(n)}</a><br>"
+        f"<span class='tag{' ro' if n in READONLY_TABLES else ''}' style='margin-left:0'>{'閲覧のみ' if n in READONLY_TABLES else '編集可'}</span>"
+        + ("<span class='tag no'>削除不可</span>" if (n not in READONLY_TABLES and n in _delete_blocked()) else "") + "</li>"
         for n in names)
     note = "" if _edit_enabled() else "<div class='warn'>現在、編集は無効です(ADMIN_DB_READONLY=1)。</div>"
-    return _page("データベース", f"<h1>データベース</h1>{note}<ul>{items}</ul>")
+    return _page("データベース", f"<h1>データベース</h1>{note}<input type='search' id='tf' placeholder='テーブル名で絞り込み' autocomplete='off'><ul class='tl'>{items}</ul>{_TABLE_JS}")
 
 
 @router.get("/admin/db/{table}")
@@ -209,7 +259,8 @@ async def db_rows(request: Request, table: str):
         return _deny(request)
     conn = await _get_conn()
     async with _lock:
-        if table not in await _tables(conn):
+        tnames = await _tables(conn)
+        if table not in tnames:
             return _page("見つかりません", "<p>テーブルがありません。</p>", 404)
         cols = await _columns(conn, table)
         pk = _pk_of(cols)
@@ -217,6 +268,7 @@ async def db_rows(request: Request, table: str):
         shown = [n for n in names if not _hidden(n)]
         qp = request.query_params
         fcol, fval = qp.get("col", ""), qp.get("val", "")
+        fop = "like" if qp.get("op") == "like" else "eq"
         before = qp.get("before", "")
         # ページ分けの目印: 主キーが伏せ列(トークン等)のときは、値がリンクに出ないよう rowid を使う
         pgk = pk if (pk and not _hidden(pk)) else "rowid"
@@ -225,7 +277,11 @@ async def db_rows(request: Request, table: str):
         for key in (pgk, None):
             parts, params = [], []
             if fcol and fval != "" and fcol in shown:
-                parts.append(f"{_q(fcol)} = ?"); params.append(fval)
+                if fop == "like":
+                    parts.append(f"{_q(fcol)} LIKE ? ESCAPE '\\'")
+                    params.append("%" + fval.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
+                else:
+                    parts.append(f"{_q(fcol)} = ?"); params.append(fval)
             if key and before != "":
                 parts.append(f"{_q(key)} < ?"); params.append(before)
             wh = ("WHERE " + " AND ".join(parts)) if parts else ""
@@ -262,49 +318,97 @@ async def db_rows(request: Request, table: str):
             why = "主キーが複合のテーブルのため、削除できません。"
         else:
             why = "行を特定できないため(WITHOUT ROWID など)、削除できません。"
-        why = f"<div class='warn'>🗑 削除ボタンが出ない理由: {_e(why)}</div>"
+        why = f"<div class='warn'>削除ボタンが出ない理由: {_e(why)}</div>"
     head = ("<th class='c'><input type='checkbox' id='all' title='このページを全選択'></th>" if deletable else "") \
-        + "".join(f"<th>{_e(n)}</th>" for n in shown) + ("<th></th>" if editable else "")
+        + "".join(f"<th>{_e(n)}</th>" for n in shown) + ("<th></th>" if used is not None else "")
+    listq = _list_qs(qp)
+    retq = f"&ret={quote(listq)}" if listq else ""
     body = ""
     for r in rows:
         tds = (f"<td class='c'><input type='checkbox' class='sel' name='pk' value='{_e(r['__pk'])}'></td>" if deletable else "")
         tds += "".join(_cell(r[i]) for i in range(len(shown)))
-        if editable and used == pk:
-            tds += f"<td><a href='/admin/db/{quote(table)}/edit?pk={quote(str(r['__pk']))}'>編集</a></td>"
-        elif editable:
-            tds += "<td></td>"
+        if used is not None:
+            pkq = quote(str(r['__pk']))
+            links = f"<a href='/admin/db/{quote(table)}/view?pk={pkq}{retq}'>詳細</a>"
+            if editable and used == pk:
+                links += f" <a href='/admin/db/{quote(table)}/edit?pk={pkq}{retq}'>編集</a>"
+            tds += f"<td>{links}</td>"
         body += f"<tr>{tds}</tr>"
     masked = [n for n in names if _hidden(n)]
     mnote = f"<div class='warn'>伏せている列: {_e(', '.join(masked))}</div>" if masked else ""
     opts = "".join(f"<option value='{_e(n)}'{' selected' if n == fcol else ''}>{_e(n)}</option>" for n in shown)
+    ops = (f"<select name='op'><option value='eq'{'' if fop == 'like' else ' selected'}>と一致</option>"
+           f"<option value='like'{' selected' if fop == 'like' else ''}>を含む</option></select>")
+    clear = f" <a href='/admin/db/{quote(table)}'>解除</a>" if (fcol and fval != "") else ""
     search = (f"<form class='s' method='get'>列 <select name='col'>{opts}</select> が "
-              f"<input type='text' name='val' value='{_e(fval)}' placeholder='完全一致'> <button style='margin:0;padding:6px 12px'>絞り込み</button></form>")
+              f"<input type='text' name='val' value='{_e(fval)}' placeholder='検索する値'> {ops} <button style='margin:0;padding:7px 14px'>絞り込み</button>{clear}</form>")
     nxt = ""
     if has_more and used and rows:
         q = f"before={quote(str(rows[-1]['__pk']))}"
         if fcol and fval != "":
             q += f"&col={quote(fcol)}&val={quote(fval)}"
-        nxt = f"<div class='pg'><a href='/admin/db/{quote(table)}?{q}'>次の{PAGE_SIZE}件 →</a></div>"
+            if fop == "like":
+                q += "&op=like"
+        nxt = f"<a href='/admin/db/{quote(table)}?{q}'>次の{PAGE_SIZE}件 →</a>"
+    if before != "":
+        hq = _list_qs({k: v for k, v in qp.items() if k != "before"})
+        nxt = f"<a href='/admin/db/{quote(table)}{('?' + hq) if hq else ''}'>← 先頭へ</a> " + nxt
+    if nxt:
+        nxt = f"<div class='pg'>{nxt}</div>"
+    hist = ""
+    if table not in ("admin_audit_log", "admin_delete_log"):
+        hl = [f"<a href='/admin/db/{h}?col=tbl&val={quote(table)}'>{lbl}</a>"
+              for h, lbl in (("admin_audit_log", "変更履歴"), ("admin_delete_log", "削除履歴")) if h in tnames]
+        hist = f"<div class='bar'>{' / '.join(hl)}</div>" if hl else ""
     tag = "<span class='tag ro'>閲覧のみ</span>" if not editable else "<span class='tag'>編集可</span>"
     done = qp.get("deleted", "")
     dnote = f"<div class='ok'>{_e(done)}件削除しました。</div>" if done.isdigit() else ""
     table_html = f"<div class='wrap' style='margin-top:10px'><table><tr>{head}</tr>{body}</table></div>"
     if deletable:
-        filt = bool(fcol and fval != "" and fcol in shown)
+        filt = bool(fcol and fval != "" and fcol in shown and fop == "eq")
         hidden_f = (f"<input type='hidden' name='col' value='{_e(fcol)}'><input type='hidden' name='val' value='{_e(fval)}'>" if filt else "")
-        btns = ("<div class='pg'><button class='del' name='mode' value='selected'>選択した行を削除…</button>"
+        btns = ("<div class='pg'><button class='del' name='mode' value='selected'>選択した行を削除…</button> <span id='cnt' class='cnt'></span>"
                 + (f" <button class='del' name='mode' value='filter'>絞り込み結果をすべて削除…</button>" if filt else "") + "</div>")
-        js = ("<script>var a=document.getElementById('all');if(a)a.addEventListener('change',function(){"
-              "document.querySelectorAll('.sel').forEach(function(c){c.checked=a.checked;});});</script>")
+        js = _LIST_JS
         table_html = (f"<form method='post' action='/admin/db/{quote(table)}/delete'>"
                       f"<input type='hidden' name='csrf' value='{_e(_csrf(request))}'><input type='hidden' name='step' value='preview'>"
                       f"{hidden_f}{table_html}{btns}</form>{js}")
-    return _page(table, f"<h1>{_e(table)}{tag}</h1>{dnote}{why}{mnote}{search}{table_html}{nxt}")
+    return _page(table, f"<h1>{_e(table)}{tag}</h1>{hist}{dnote}{why}{mnote}{search}{table_html}{nxt}")
+
+
+@router.get("/admin/db/{table}/view")
+async def db_view(request: Request, table: str):
+    if not _is_admin(request):
+        return _deny(request)
+    pkval = request.query_params.get("pk", "")
+    conn = await _get_conn()
+    async with _lock:
+        if table not in await _tables(conn):
+            return _page("見つかりません", "<p>テーブルがありません。</p>", 404)
+        pk = _pk_of(await _columns(conn, table))
+        dk = pk if (pk and not _hidden(pk)) else "rowid"
+        try:
+            cols, row = await _load(conn, table, dk, pkval)
+        except Exception:
+            cols, row = [], None
+    if row is None:
+        return _page("見つかりません", "<p>その行はありません。</p>", 404)
+    trs = ""
+    for c in cols:
+        n, v = c["name"], row.get(c["name"])
+        shown = "●●●●" if _hidden(n) else ("NULL" if v is None else (f"<BLOB {len(v)}B>" if isinstance(v, (bytes, bytearray)) else str(v)))
+        trs += f"<tr><th>{_e(n)}</th><td>{_e(shown)}</td></tr>"
+    links = f"<a href='{_e(_back_url(table, request.query_params.get('ret', '')))}'>← 一覧に戻る</a>"
+    if _edit_enabled() and table not in READONLY_TABLES and pk is not None and not _hidden(pk) and dk == pk:
+        links += f" / <a href='/admin/db/{quote(table)}/edit?pk={quote(pkval)}'>編集</a>"
+    return _page(f"{table} 詳細", f"<h1>{_e(table)} <small>({_e(dk)} = {_e(pkval)})</small></h1><div class='bar'>{links}</div>"
+                 f"<div class='wrap'><table class='kv'>{trs}</table></div>")
 
 
 # ---------------- 編集 ----------------
 def _form(table, cols, row, pk, request, error="", notice=""):
     pkval = row[pk]
+    ret = _clean_ret(getattr(request.state, "ret", ""))
     fields, money = "", False
     for c in cols:
         n = c["name"]
@@ -333,19 +437,13 @@ def _form(table, cols, row, pk, request, error="", notice=""):
                        f"<input type='hidden' name='on_{_e(n)}' value='{1 if v is None else 0}'>{null_cb}")
     mw = "<div class='warn'>ポイント・残高などの列を含みます。アプリは履歴(point_history)とあわせて管理しているため、手で変えると記録と合わなくなることがあります。</div>" if money else ""
     msg = (f"<div class='err'>{_e(error)}</div>" if error else "") + (f"<div class='ok'>{_e(notice)}</div>" if notice else "")
-    js = """<script>document.querySelectorAll('textarea[name^=f_]').forEach(function(t){t.addEventListener('input',function(){var cb=document.querySelector('[name="n_'+t.name.slice(2)+'"]');if(cb&&t.value!=='')cb.checked=false;});});
-document.getElementById('f').addEventListener('submit',function(e){var ch=[];
-this.querySelectorAll('textarea[name^=f_]').forEach(function(t){var n=t.name.slice(2),cb=this.querySelector('[name="n_'+n+'"]');
-var toNull=cb&&cb.checked,wasNull=t.dataset.null==='1';
-if(toNull&&!wasNull)ch.push(n+': '+t.dataset.old+' → NULL');else if(!toNull&&(t.value!==t.dataset.old))ch.push(n+': '+t.dataset.old+' → '+t.value);}.bind(this));
-if(!ch.length){alert('変更がありません');e.preventDefault();return;}
-if(!confirm('次の内容で書き換えます:\\n\\n'+ch.join('\\n')))e.preventDefault();});</script>"""
+    js = _EDIT_JS
     return (f"<h1>{_e(table)} を編集 <small>({_e(pk)} = {_e(pkval)})</small></h1>{msg}{mw}"
             f"<form id='f' method='post' action='/admin/db/{quote(table)}/edit' autocomplete='off'>"
-            f"<input type='hidden' name='csrf' value='{_e(_csrf(request))}'><input type='hidden' name='pk' value='{_e(pkval)}'>"
-            f"{fields}<label>あなたのパスワード <small>(書き換えの確認)</small></label>"
+            f"<input type='hidden' name='csrf' value='{_e(_csrf(request))}'><input type='hidden' name='pk' value='{_e(pkval)}'><input type='hidden' name='ret' value='{_e(ret)}'>"
+            f"{fields}<div class='foot'><label style='margin-top:0'>あなたのパスワード <small>(書き換えの確認)</small></label>"
             f"<input type='password' name='admin_pw' autocomplete='current-password' required>"
-            f"<button>書き換える</button> <a href='/admin/db/{quote(table)}'>戻る</a></form>{js}")
+            f"<button>書き換える</button> <span class='cnt' id='chn'></span> <a href='{_e(_back_url(table, ret))}'>戻る</a></div></form>{js}")
 
 
 async def _load(conn, table, pk, pkval):
@@ -392,6 +490,7 @@ async def db_edit_form(request: Request, table: str):
     if not _is_admin(request):
         return _deny(request)
     pkval = request.query_params.get("pk", "")
+    request.state.ret = request.query_params.get("ret", "")
     conn = await _get_conn()
     async with _lock:
         ctx, err = await _editable_ctx(conn, table)
@@ -429,6 +528,7 @@ async def db_edit_apply(request: Request, table: str):
     _fails.pop(key, None)
 
     pkval = str(form.get("pk", ""))
+    request.state.ret = str(form.get("ret", ""))
     conn = await _get_conn()
     async with _lock:
         ctx, err = await _editable_ctx(conn, table)
@@ -505,7 +605,8 @@ async def db_edit_apply(request: Request, table: str):
                 pass
             cols, row = await _load(conn, table, pk, pkval)
             return _page(f"{table} 編集", _form(table, cols, row, pk, request, error=f"保存に失敗しました(何も変更していません): {ex}"), 400)
-    return HTMLResponse(status_code=303, headers={**SEC_HEADERS, "Location": f"/admin/db/{quote(table)}/edit?pk={quote(pkval)}&saved=1"})
+    return HTMLResponse(status_code=303, headers={**SEC_HEADERS, "Location": f"/admin/db/{quote(table)}/edit?pk={quote(pkval)}&saved=1"
+                                        + (f"&ret={quote(_clean_ret(request.state.ret))}" if _clean_ret(request.state.ret) else "")})
 
 
 # ---------------- まとめて削除 ----------------
@@ -577,6 +678,7 @@ def _delete_preview(table, shown, sample, total, mode, keys, fcol, fval, request
     return _page(f"{table} 削除の確認", (
         f"<h1>{_e(table)} から {_e(count)} 削除します</h1>"
         f"<div class='warn'>対象: {target}。<b>削除した行は元に戻せません。</b>(伏せ列を除く中身は削除記録に残ります)</div>"
+        f"{_app_note(table)}"
         f"<div class='wrap'><table><tr>{head}</tr>{body}</table></div>{more}"
         f"<form method='post' action='/admin/db/{quote(table)}/delete' autocomplete='off'>"
         f"<input type='hidden' name='csrf' value='{_e(_csrf(request))}'><input type='hidden' name='step' value='do'>"
