@@ -55,6 +55,13 @@ select{border:1px solid #ddd;border-radius:8px;padding:6px;font-size:14px}
 .adult-gate .gate-title{font-weight:bold;font-size:15px;margin-bottom:4px}
 .adult-gate .gate-text{font-size:12.5px;color:#d1d5db;margin-bottom:14px;line-height:1.6}
 .adult-gate .btn{background:#f87171;color:#fff;font-weight:bold}
+.secret-text{white-space:pre-wrap;line-height:1.7;font-size:14px;color:#064e3b;margin-top:6px;word-break:break-word}
+.secret-label{font-size:12px;font-weight:bold;color:#047857}
+.secret-link{margin-top:10px}
+.copy-btn{margin-top:8px;border:1px solid #6ee7b7;background:#fff;color:#047857;border-radius:8px;padding:4px 12px;font-size:12px;cursor:pointer}
+.locked-box{background:#f3f4f6;border:1px dashed #cbd5e1;border-radius:10px;padding:12px 14px;margin:12px 0;font-size:13px;color:#475569;line-height:1.7}
+.locked-box ul{margin:6px 0 0;padding-left:20px}
+.warn-box{background:#fef3c7;border-radius:10px;padding:10px 14px;font-size:13px;color:#92400e;margin:10px 0}
 .adult-admin{font-size:12px;color:#92400e;background:#fef3c7;border-radius:8px;padding:8px 12px;margin:10px 0}
 </style>
 </head>
@@ -91,11 +98,40 @@ select{border:1px solid #ddd;border-radius:8px;padding:6px;font-size:14px}
     {% if item.item_type == 'proxy' %}
       {% if item.secret_url %}
         <div class="secret-box" {% if item.is_adult %}hidden data-adult-hide{% endif %}>
-          🔓 購入済みのためURLを表示しています:<br>
+          購入済みのためURLを表示しています:<br>
           <a href="{{ item.secret_url }}" target="_blank" rel="noopener noreferrer">{{ item.secret_url }}</a>
         </div>
       {% else %}
-        <div class="meta" style="margin:10px 0">🔒 WebプロキシのURLは購入後に公開されます。</div>
+        <div class="meta" style="margin:10px 0">限定URLは購入後に公開されます。</div>
+      {% endif %}
+    {% endif %}
+
+    {% if item.item_type == 'other' %}
+      {% if item.secret_unlocked and (item.secret_text or item.has_secret_file) %}
+        <div class="secret-box" {% if item.is_adult %}hidden data-adult-hide{% endif %}>
+          <div class="secret-label">{% if item.viewer_has_purchased %}購入者限定コンテンツ{% else %}購入者限定コンテンツ(出品者・管理者として表示しています){% endif %}</div>
+          {% if item.secret_text %}
+          <div class="secret-text" id="secret-text-body">{{ item.secret_text }}</div>
+          <button type="button" class="copy-btn" id="secret-copy-btn">テキストをコピー</button>
+          {% endif %}
+          {% if item.has_secret_file %}
+          <div class="secret-link">
+            <a class="btn btn-sub" href="/market/item/{{ item.id }}/download">ファイルをダウンロード</a>
+            <span class="meta">{{ item.secret_file_name }}{% if item.secret_file_size %}（{{ (item.secret_file_size / 1048576)|round(1) }} MB）{% endif %}</span>
+          </div>
+          {% endif %}
+        </div>
+      {% elif item.has_secret_text or item.has_secret_file %}
+        <div class="locked-box">
+          購入すると、次の内容が受け取れます。
+          <ul>
+            {% if item.has_secret_text %}<li>購入者限定のテキスト</li>{% endif %}
+            {% if item.has_secret_file %}<li>購入者限定のファイル{% if item.secret_file_name %}（{{ item.secret_file_name }}）{% endif %}</li>{% endif %}
+          </ul>
+          内容は購入後に、この商品ページとインベントリでいつでも確認できます。
+        </div>
+      {% else %}
+        <div class="warn-box">この商品には購入者に渡す内容が設定されていません。</div>
       {% endif %}
     {% endif %}
 
@@ -133,7 +169,9 @@ select{border:1px solid #ddd;border-radius:8px;padding:6px;font-size:14px}
       {% elif not current_member %}
         <a class="btn btn-buy" href="/login">ログインして購入</a>
       {% elif is_own %}
-        <span class="meta">これはあなたの出品です。</span>
+        <span class="meta">これはあなたの出品です。{% if item.item_type == 'other' and not (item.has_secret_text or item.has_secret_file) %}購入者に渡す内容を編集で設定してください。{% endif %}</span>
+      {% elif item.item_type == 'other' and not (item.has_secret_text or item.has_secret_file) %}
+        <span class="meta">購入者に渡す内容が未設定のため、現在は購入できません。</span>
       {% else %}
         <form method="post" action="/market/item/{{ item.id }}/buy" onsubmit="return confirm('{{ item.price }}pt で購入しますか？')">
           <button class="btn btn-buy" type="submit">購入する（{{ item.price }} pt）</button>
@@ -295,6 +333,20 @@ select{border:1px solid #ddd;border-radius:8px;padding:6px;font-size:14px}
 })();
 </script>
 {% endif %}
+<script>
+(function () {
+    var b = document.getElementById('secret-copy-btn');
+    var t = document.getElementById('secret-text-body');
+    if (!b || !t) return;
+    b.addEventListener('click', function () {
+        var text = t.textContent;
+        var done = function () { b.textContent = 'コピーしました'; setTimeout(function () { b.textContent = 'テキストをコピー'; }, 1500); };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(done, function () {});
+        }
+    });
+})();
+</script>
 {% if item.is_adult %}
 <script>
 (function () {
