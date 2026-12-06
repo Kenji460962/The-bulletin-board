@@ -4,132 +4,90 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>ポイント取引所 | Talk-ch</title>
-<style>
-body{font-family:-apple-system,"Hiragino Kaku Gothic ProN",sans-serif;background:#f4f5f7;margin:0;color:#222}
-.wrap{max-width:1000px;margin:0 auto;padding:16px}
-.top-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}
-.top-bar h1{font-size:20px;margin:0}
-.balance{margin-left:auto;background:#fff;border-radius:10px;padding:6px 14px;font-weight:bold;box-shadow:0 1px 3px rgba(0,0,0,.08)}
-.btn{display:inline-block;border:none;border-radius:10px;padding:8px 16px;font-size:14px;cursor:pointer;text-decoration:none}
-.btn-primary{background:#3b82f6;color:#fff}
-.btn-official{background:#f59e0b;color:#fff}
-.filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
-.chip{border-radius:999px;padding:5px 14px;background:#fff;text-decoration:none;color:#333;font-size:13px;border:1px solid #ddd}
-.chip.active{background:#3b82f6;color:#fff;border-color:#3b82f6}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px}
-.card{background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,.08);display:flex;flex-direction:column}
-.card img{width:100%;height:150px;object-fit:cover;background:#e5e7eb}
-.card-body{padding:10px 12px;display:flex;flex-direction:column;gap:6px;flex:1}
-.card-title{font-weight:bold;font-size:14px;line-height:1.4}
-.card a{color:inherit;text-decoration:none}
-.badge{font-size:11px;border-radius:6px;padding:2px 6px;display:inline-block}
-.badge-official{background:#fef3c7;color:#92400e;font-weight:bold}
-.badge-type{background:#e0e7ff;color:#3730a3}
-.seller{font-size:12px;color:#666}
-.price{margin-top:auto;font-weight:bold;color:#059669;font-size:15px}
-.flash{border-radius:10px;padding:10px 14px;margin-bottom:12px;font-size:14px}
-.flash.ok{background:#d1fae5;color:#065f46}
-.flash.err{background:#fee2e2;color:#991b1b}
-.empty{background:#fff;border-radius:12px;padding:40px;text-align:center;color:#888}
-.card-actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:2px}
-.btn-mini{font-size:11px;border-radius:6px;padding:3px 9px;border:none;cursor:pointer;text-decoration:none;display:inline-block}
-.btn-mini-report{background:#e5e7eb;color:#555}
-.btn-mini-report:hover{color:#b91c1c}
-.btn-mini-delete{background:#fee2e2;color:#991b1b;font-weight:bold}
-.pagination-row{margin-top:18px;display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap}
-.page-link{display:inline-block;border-radius:999px;padding:6px 16px;background:#fff;border:1px solid #ddd;color:#333;text-decoration:none;font-size:13px}
-.page-link:hover{border-color:#3b82f6;color:#3b82f6}
-.page-indicator{font-size:13px;color:#666;padding:0 6px}
-.report-modal-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:200;align-items:center;justify-content:center;padding:16px}
-.report-modal-overlay.open{display:flex}
-.report-modal{background:#fff;border-radius:12px;padding:20px;width:100%;max-width:380px;box-shadow:0 10px 30px rgba(0,0,0,.2)}
-.report-modal h3{margin:0 0 6px;font-size:16px}
-.report-modal .target{font-size:13px;color:#555;margin-bottom:10px;word-break:break-all}
-.report-modal label{display:block;font-size:12.5px;color:#666;margin:12px 0 4px}
-.report-modal select,.report-modal textarea{width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #ddd;border-radius:8px;font-size:13px;font-family:inherit;color:#222}
-.report-modal textarea{resize:vertical;min-height:70px}
-.report-modal-actions{display:flex;gap:8px;margin-top:16px}
-.report-modal-actions button{flex:1;padding:9px;border:none;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer}
-.report-modal-cancel{background:#e5e7eb;color:#333}
-.report-modal-submit{background:#dc2626;color:#fff}
-.report-modal-msg{font-size:12px;margin-top:10px;min-height:1.2em}
-.report-modal-msg.error{color:#dc2626}
-.report-modal-msg.success{color:#059669}
-</style>
+{% include '_market_css.html' %}
 </head>
 <body>
 <div class="wrap">
-  <div class="top-bar">
-    <h1>talk-ch ポイント取引所</h1>
-    {% if balance is not none %}<div class="balance">保有 {{ balance }} pt</div>{% endif %}
-    <a class="btn btn-primary" href="/market/sell">＋ 出品する</a>
-    {% if is_market_admin %}<a class="btn btn-official" href="/market/official/new">公式商品を出品</a>{% endif %}
-    <a class="btn" style="background:#e5e7eb" href="/market/inventory">インベントリ</a>
-    <a class="btn" style="background:#e5e7eb" href="/">← トップへ</a>
-  </div>
+  <header class="head">
+    <div>
+      <h1 class="page-title">ポイント取引所</h1>
+      <p class="lede">ポイントで、壁紙やフォントなどを売り買いできます。</p>
+    </div>
+    {% if balance is not none %}<div class="balance"><span>保有</span><b>{{ balance }}</b><span>pt</span></div>{% endif %}
+  </header>
+
+  <nav class="actions">
+    <a class="btn btn-primary" href="/market/sell">出品する</a>
+    {% if is_market_admin %}<a class="btn btn-ghost" href="/market/official/new">公式商品を出品</a>{% endif %}
+    <a class="btn btn-ghost" href="/market/inventory">インベントリ</a>
+    <span class="spacer"></span>
+    <a class="link-quiet" href="/">トップへ戻る</a>
+  </nav>
+
   {% if ok %}<div class="flash ok">{{ ok }}</div>{% endif %}
   {% if err %}<div class="flash err">{{ err }}</div>{% endif %}
-  <div class="filters">
-    <a class="chip {% if not current_type %}active{% endif %}" href="/market">すべて</a>
+
+  <nav class="tabs" aria-label="種別">
+    <a class="tab {% if not current_type %}active{% endif %}" href="/market">すべて</a>
     {% for key,label in type_labels.items() %}
-    <a class="chip {% if current_type==key %}active{% endif %}" href="/market?type={{ key }}">{{ label }}</a>
+    <a class="tab {% if current_type==key %}active{% endif %}" href="/market?type={{ key }}">{{ label }}</a>
     {% endfor %}
-  </div>
+  </nav>
+
   {% if items %}
   <div class="grid">
     {% for it in items %}
-    <div class="card">
-      <a href="/market/item/{{ it.id }}">
-        {% if it.image_url %}<img src="{{ it.image_url }}" alt="" loading="lazy">{% else %}<img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='150'%3E%3Crect width='300' height='150' fill='%23e5e7eb'/%3E%3C/svg%3E" alt="">{% endif %}
-      </a>
-      <div class="card-body">
-        <div>
-          {% if it.is_official %}<span class="badge badge-official">Talk-ch公式</span>{% endif %}
-          <span class="badge badge-type">{{ type_labels.get(it.item_type, it.item_type) }}</span>
+    <article class="tile">
+      <a class="thumb" href="/market/item/{{ it.id }}" tabindex="-1" aria-hidden="true">{% if it.image_url %}<img src="{{ it.image_url }}" alt="" loading="lazy">{% endif %}</a>
+      <div class="tile-body">
+        <div class="tags">
+          {% if it.is_official %}<span class="tag-official">公式</span>{% endif %}
+          <span>{{ type_labels.get(it.item_type, it.item_type) }}</span>
+          {% if it.is_adult %}<span class="tag-adult">18+</span>{% endif %}
         </div>
-        <div class="card-title"><a href="/market/item/{{ it.id }}">{{ it.title }}</a></div>
-        <div class="seller">
-          {% if it.is_official %}Talk-ch公式
-          {% elif it.seller_public_id %}<a href="/market/shop/{{ it.seller_public_id }}">{{ it.seller_name }}</a>
-          {% else %}{{ it.seller_name }}{% endif %}
+        <h2 class="tile-title"><a href="/market/item/{{ it.id }}">{{ it.title }}</a></h2>
+        <div class="tile-foot">
+          <span class="seller">
+            {% if it.is_official %}Talk-ch公式
+            {% elif it.seller_public_id %}<a href="/market/shop/{{ it.seller_public_id }}">{{ it.seller_name }}</a>
+            {% else %}{{ it.seller_name }}{% endif %}
+          </span>
+          <span class="price">{{ it.price }}<small>pt</small></span>
         </div>
-        <div class="price">{{ it.price }} pt</div>
         {% if can_moderate_market or (current_member and not it.is_official and it.seller_user_id == current_member.id) %}
-        <div class="card-actions">
+        <div class="tile-actions">
           {% if can_moderate_market %}
           <form method="post" action="/market/item/{{ it.id }}/delete" style="margin:0"
                 onsubmit="return confirm('「{{ it.title }}」を削除しますか？\n購入済みのユーザーのインベントリからは消えません。');">
-            <button class="btn-mini btn-mini-delete" type="submit">削除</button>
+            <button class="btn btn-danger btn-sm" type="submit">削除</button>
           </form>
           {% endif %}
           {% if current_member and not it.is_official and it.seller_user_id != current_member.id %}
-          <button type="button" class="btn-mini btn-mini-report report-btn"
+          <button type="button" class="btn btn-ghost btn-sm report-btn"
                   data-report-type="market_item" data-report-id="{{ it.id }}"
-                  data-report-title="{{ it.title }}">🚩通報</button>
+                  data-report-title="{{ it.title }}">通報</button>
           {% endif %}
         </div>
         {% endif %}
       </div>
-    </div>
+    </article>
     {% endfor %}
   </div>
   {% else %}
   <div class="empty">
-    {% if (current_page|default(1)) > 1 %}このページには商品がありません。{% else %}まだ商品がありません。最初の出品者になりましょう！{% endif %}
+    {% if (current_page|default(1)) > 1 %}このページには商品がありません。{% else %}まだ商品がありません。最初の出品者になりましょう。{% endif %}
   </div>
   {% endif %}
 
-  {# ページ送り（スレ一覧と同じ current_page / has_next 方式）。
-     ルート側がこの2つを渡していない間は何も表示されないので、先にこのテンプレートだけ差し替えても壊れない。 #}
   {% set _page = current_page|default(1) %}
   {% if _page > 1 or has_next|default(false) %}
-  <div class="pagination-row">
+  <div class="pager">
     {% if _page > 1 %}
-    <a class="page-link" href="/market?page={{ _page - 1 }}{% if current_type %}&type={{ current_type|urlencode }}{% endif %}">前のページ</a>
+    <a class="btn btn-ghost btn-sm" href="/market?page={{ _page - 1 }}{% if current_type %}&type={{ current_type|urlencode }}{% endif %}">前のページ</a>
     {% endif %}
-    <span class="page-indicator">ページ {{ _page }}</span>
+    <span>ページ {{ _page }}</span>
     {% if has_next|default(false) %}
-    <a class="page-link" href="/market?page={{ _page + 1 }}{% if current_type %}&type={{ current_type|urlencode }}{% endif %}">次のページ</a>
+    <a class="btn btn-ghost btn-sm" href="/market?page={{ _page + 1 }}{% if current_type %}&type={{ current_type|urlencode }}{% endif %}">次のページ</a>
     {% endif %}
   </div>
   {% endif %}
