@@ -49,8 +49,8 @@ ITEM_TYPES = ("font", "wallpaper", "proxy", "other")
 ITEM_TYPE_LABELS = {
     "font": "フォント",
     "wallpaper": "壁紙",
-    "proxy": "Webプロキシ",
-    "other": "その他",
+    "proxy": "限定URL",
+    "other": "デジタル商品",
 }
 
 
@@ -153,6 +153,13 @@ async def ensure_schema() -> None:
         # adult_by_admin=1 は運営が18歳以上と判断して設定したもの(出品者は解除できない)。
         "ALTER TABLE market_items ADD COLUMN is_adult INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE market_items ADD COLUMN adult_by_admin INTEGER NOT NULL DEFAULT 0",
+        # デジタル商品(other)の購入者限定テキスト。購入者・出品者・管理者以外には返さない。
+        "ALTER TABLE market_items ADD COLUMN secret_text TEXT",
+        # デジタル商品(other)の購入者限定ファイル。R2のキー(公開URLではない)とファイル名・サイズ。
+        # 配布は認証つきのダウンロードルート経由で行い、キーはテンプレートに渡さない。
+        "ALTER TABLE market_items ADD COLUMN secret_file_key TEXT",
+        "ALTER TABLE market_items ADD COLUMN secret_file_name TEXT",
+        "ALTER TABLE market_items ADD COLUMN secret_file_size INTEGER",
     ):
         try:
             await conn.execute(ddl)
@@ -214,6 +221,137 @@ async def ensure_schema() -> None:
     await conn.commit()
 
 
+# =========================
+# デジタル商品(other)の「購入特典」
+# =========================
+SECRET_TEXT_MAX = 5000
+
+
+def clean_secret_text(value: Optional[str]) -> str:
+    """購入者限定テキストを整える(前後の空白除去・最大文字数で切る)。"""
+    return (value or "").replace("\r\n", "\n").strip()[:SECRET_TEXT_MAX]
+
+
+def is_safe_http_url(url: Optional[str]) -> bool:
+    """href に出すURLは http(s) のみ許可(javascript: 等の混入を防ぐ)。"""
+    u = (url or "").strip().lower()
+    return u.startswith("https://") or u.startswith("http://")
+
+
+# 購入者限定ファイル(デジタル商品)の制限。実行ファイル系は配布させない。
+SECRET_FILE_MAX_BYTES = 10 * 1024 * 1024
+# 荒らし・ストレージ枯渇対策: 1人あたりの保存ファイル合計と、1日に出品できる数。
+SELLER_FILE_QUOTA_BYTES = 100 * 1024 * 1024
+SELLER_ITEMS_PER_DAY = 5
+SELLER_FILE_ITEMS_PER_DAY = 3
+SECRET_FILE_EXTS = (
+    "zip", "pdf", "txt", "md", "csv", "json",
+    "png", "jpg", "jpeg", "webp", "gif",
+    "woff2", "woff", "ttf", "otf",
+)
+
+
+def is_allowed_secret_file(filename: Optional[str]) -> bool:
+    name = (filename or "").strip().lower()
+    return "." in name and name.rsplit(".", 1)[1] in SECRET_FILE_EXTS
+
+
+# 拡張子と中身(先頭バイト)が一致するかの確認。拡張子だけ偽装したファイルを弾く。
+_MAGIC = {
+    "zip": (b"PK\x03\x04", b"PK\x05\x06"),
+    "pdf": (b"%PDF-",),
+    "png": (b"\x89PNG\r\n\x1a\n",),
+    "jpg": (b"\xff\xd8\xff",), "jpeg": (b"\xff\xd8\xff",),
+    "gif": (b"GIF87a", b"GIF89a"),
+    "webp": (b"RIFF",),
+    "woff": (b"wOFF",), "woff2": (b"wOF2",),
+    "ttf": (b"\x00\x01\x00\x00", b"true"), "otf": (b"OTTO",),
+}
+
+
+def file_matches_extension(filename: Optional[str], head: bytes) -> bool:
+    """先頭バイトが拡張子と合っているか。txt/md/csv/json は文字として読めるかで判定。"""
+    ext = (filename or "").rsplit(".", 1)[-1].lower() if "." in (filename or "") else ""
+    head = head or b""
+    if ext in ("txt", "md", "csv", "json"):
+        if b"\x00" in head:
+            return False
+        try:
+            head.decode("utf-8")
+        except UnicodeDecodeError as e:
+            # 先頭バイト列の末尾で文字が途切れただけなら許容する
+            if e.start < len(head) - 4:
+                return False
+        return True
+    magics = _MAGIC.get(ext)
+    return bool(magics) and any(head.startswith(m) for m in magics)
+
+
+async def seller_limit_error(seller_user_id: int, new_file_size: int = 0,
+                             exclude_item_id: Optional[int] = None, check_daily: bool = True) -> Optional[str]:
+    """出品前に呼ぶ。1日の出品数・ファイル付き出品数・ファイル保存量の上限を超えていればエラー文を返す。
+    保存量は、削除(論理削除)された商品のファイルも含めて数える(R2には残っているため)。"""
+    _check_initialized()
+    conn = await _get_conn()
+    async with _lock:
+        cur = await conn.execute(
+            "SELECT COUNT(*) AS n, "
+            "       COALESCE(SUM(CASE WHEN secret_file_key IS NOT NULL AND secret_file_key != '' THEN 1 ELSE 0 END), 0) AS nf "
+            "FROM market_items WHERE seller_user_id = ? AND created_at >= datetime('now', '-1 day')",
+            [seller_user_id],
+        )
+        day = await cur.fetchone()
+        await cur.close()
+        cur = await conn.execute(
+            "SELECT COALESCE(SUM(secret_file_size), 0) AS total FROM market_items "
+            "WHERE seller_user_id = ? AND secret_file_key IS NOT NULL AND secret_file_key != '' "
+            "AND id != ?",
+            [seller_user_id, int(exclude_item_id or 0)],
+        )
+        used = await cur.fetchone()
+        await cur.close()
+    if check_daily and int(day["n"]) >= SELLER_ITEMS_PER_DAY:
+        return f"1日に出品できるのは{SELLER_ITEMS_PER_DAY}件までです。時間をおいてからもう一度お試しください。"
+    if new_file_size:
+        if check_daily and int(day["nf"]) >= SELLER_FILE_ITEMS_PER_DAY:
+            return f"ファイル付きの商品は1日{SELLER_FILE_ITEMS_PER_DAY}件までです。時間をおいてからもう一度お試しください。"
+        if int(used["total"]) + int(new_file_size) > SELLER_FILE_QUOTA_BYTES:
+            return f"保存できるファイルの合計は1人{SELLER_FILE_QUOTA_BYTES // (1024 * 1024)}MBまでです。不要な商品を整理してください。"
+    return None
+
+
+def clean_file_name(filename: Optional[str]) -> str:
+    """表示・ダウンロード名として安全な形に整える(パス区切りや制御文字を除く)。"""
+    name = (filename or "").replace("\\", "/").split("/")[-1]
+    name = "".join(ch for ch in name if ch >= " " and ch not in '<>:"|?*').strip()
+    return name[:100] or "download"
+
+
+def content_error(item_type: str, secret_text: Optional[str] = None, secret_url: Optional[str] = None,
+                  has_new_file: bool = False, existing: Optional[dict] = None) -> Optional[str]:
+    """出品・編集時の入力チェック。問題があればエラー文、無ければ None。
+
+    - proxy(限定URL): URLは http(s) のみ。
+    - other(デジタル商品): 限定テキストか限定ファイルのどちらか一方は必須。
+    existing は編集時に、既に保存されている内容(get_item_full の結果)を渡す。
+    入力欄が空 = 変更なし、として扱うので、既存の内容があれば空でも通す。
+    """
+    if item_type == "proxy":
+        if secret_url and secret_url.strip() and not is_safe_http_url(secret_url):
+            return "URLは http:// または https:// で始まるものにしてください。"
+        return None
+    if item_type != "other":
+        return None
+    has_text = bool(clean_secret_text(secret_text))
+    has_file = bool(has_new_file)
+    if existing:
+        has_text = has_text or bool((existing.get("secret_text") or "").strip())
+        has_file = has_file or bool((existing.get("secret_file_key") or "").strip())
+    if not (has_text or has_file):
+        return "デジタル商品には、購入者に渡す内容(限定テキストまたはファイル)が必要です。"
+    return None
+
+
 ADULT_PLACEHOLDER_URL = "/market/adult-placeholder.svg"
 ADULT_LIST_NOTICE = "18歳以上のコンテンツです。商品ページで確認してから表示されます。"
 
@@ -227,6 +365,10 @@ def _mask_adult_for_list(row: dict) -> dict:
             row["description"] = ADULT_LIST_NOTICE
         if "secret_url" in row:
             row["secret_url"] = None
+        if "secret_text" in row:
+            row["secret_text"] = None
+        if "secret_file_name" in row:
+            row["secret_file_name"] = None
         if row.get("title") is not None and not str(row["title"]).startswith("🔞"):
             row["title"] = "🔞 " + str(row["title"])
     return row
@@ -258,6 +400,10 @@ async def create_item(
     asset_url: Optional[str] = None,
     is_adult: bool = False,
     adult_by_admin: bool = False,
+    secret_text: Optional[str] = None,
+    secret_file_key: Optional[str] = None,
+    secret_file_name: Optional[str] = None,
+    secret_file_size: Optional[int] = None,
 ) -> int:
     """商品を登録してitem_idを返す。公式商品は seller_user_id=None を渡すこと。
     asset_url はフォント商品のフォントファイルURLを想定。"""
@@ -269,11 +415,15 @@ async def create_item(
         cur = await conn.execute(
             "INSERT INTO market_items "
             "(seller_user_id, is_official, item_type, title, description, price, image_url, secret_url, asset_url, "
-            " is_adult, adult_by_admin) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " is_adult, adult_by_admin, secret_text, secret_file_key, secret_file_name, secret_file_size) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [seller_user_id, 1 if is_official else 0, item_type,
              title, description, price, image_url, secret_url, asset_url,
-             1 if is_adult else 0, 1 if (is_adult and adult_by_admin) else 0],
+             1 if is_adult else 0, 1 if (is_adult and adult_by_admin) else 0,
+             clean_secret_text(secret_text) or None,
+             secret_file_key or None,
+             clean_file_name(secret_file_name) if secret_file_key else None,
+             int(secret_file_size) if (secret_file_key and secret_file_size) else None],
         )
         item_id = cur.lastrowid
         await cur.close()
@@ -291,8 +441,17 @@ async def update_item(
     clear_secret: bool = False,
     asset_url: Optional[str] = None,
     is_adult: Optional[bool] = None,
+    secret_text: Optional[str] = None,
+    clear_secret_text: bool = False,
+    secret_file_key: Optional[str] = None,
+    secret_file_name: Optional[str] = None,
+    secret_file_size: Optional[int] = None,
+    clear_secret_file: bool = False,
 ) -> None:
-    """商品情報を更新する(image_url/secret_url/asset_url/is_adult は None なら変更しない)。"""
+    """商品情報を更新する(image_url/secret_url/asset_url/is_adult は None なら変更しない)。
+    secret_text は空文字・None なら変更なし。消したいときだけ clear_secret_text=True。
+    secret_file_key を渡すとファイルを差し替える(古いR2オブジェクトの削除は呼び出し側で行う)。
+    ファイルを外したいときだけ clear_secret_file=True。"""
     _check_initialized()
     conn = await _get_conn()
     sets = ["title = ?", "description = ?", "price = ?", "updated_at = datetime('now')"]
@@ -308,6 +467,22 @@ async def update_item(
     if asset_url is not None:
         sets.append("asset_url = ?")
         params.append(asset_url)
+    if clear_secret_text:
+        sets.append("secret_text = NULL")
+    elif clean_secret_text(secret_text):
+        sets.append("secret_text = ?")
+        params.append(clean_secret_text(secret_text))
+    if secret_file_key:
+        sets.append("secret_file_key = ?")
+        params.append(secret_file_key)
+        sets.append("secret_file_name = ?")
+        params.append(clean_file_name(secret_file_name))
+        sets.append("secret_file_size = ?")
+        params.append(int(secret_file_size) if secret_file_size else None)
+    elif clear_secret_file:
+        sets.append("secret_file_key = NULL")
+        sets.append("secret_file_name = NULL")
+        sets.append("secret_file_size = NULL")
     if is_adult is not None:
         sets.append("is_adult = ?")
         params.append(1 if is_adult else 0)
@@ -352,6 +527,10 @@ async def get_item(item_id: int) -> Optional[dict]:
             "SELECT i.id, i.seller_user_id, i.is_official, i.item_type, i.title, "
             "       i.description, i.price, i.image_url, i.status, i.created_at, "
             "       i.is_adult, i.adult_by_admin, "
+            "       (i.secret_text IS NOT NULL AND i.secret_text != '') AS has_secret_text, "
+            "       (i.secret_url IS NOT NULL AND i.secret_url != '') AS has_secret_url, "
+            "       (i.secret_file_key IS NOT NULL AND i.secret_file_key != '') AS has_secret_file, "
+            "       i.secret_file_name AS secret_file_name, i.secret_file_size AS secret_file_size, "
             "       u.username AS seller_username, u.public_id AS seller_public_id "
             "FROM market_items i LEFT JOIN users u ON u.id = i.seller_user_id "
             "WHERE i.id = ?",
@@ -462,7 +641,7 @@ async def purchase_item(item_id: int, buyer_id: int) -> dict:
 
     戻り値: {'success': bool, 'error': str|None, 'price': int, 'balance': int}
     error: 'not_found' / 'own_item' / 'already_purchased' /
-           'insufficient_balance' / 'server_error'
+           'insufficient_balance' / 'no_content' / 'server_error'
     """
     _check_initialized()
     conn = await _get_conn()
@@ -471,7 +650,8 @@ async def purchase_item(item_id: int, buyer_id: int) -> dict:
             await conn.execute("BEGIN IMMEDIATE")
 
             cur = await conn.execute(
-                "SELECT id, seller_user_id, is_official, title, price, status "
+                "SELECT id, seller_user_id, is_official, title, price, status, item_type, "
+                "       COALESCE(secret_text, '') AS secret_text, COALESCE(secret_file_key, '') AS secret_file_key "
                 "FROM market_items WHERE id = ?",
                 [item_id],
             )
@@ -480,6 +660,11 @@ async def purchase_item(item_id: int, buyer_id: int) -> dict:
             if not item or item["status"] != "active":
                 await conn.rollback()
                 return {"success": False, "error": "not_found", "price": 0, "balance": 0}
+
+            if item["item_type"] == "other" and not (item["secret_text"].strip() or item["secret_file_key"].strip()):
+                # 渡す内容が無いデジタル商品は、買っても何も得られないので購入させない。
+                await conn.rollback()
+                return {"success": False, "error": "no_content", "price": 0, "balance": 0}
 
             seller_id = item["seller_user_id"]
             if seller_id is not None and int(seller_id) == int(buyer_id):
@@ -616,13 +801,57 @@ async def get_item_for_view(item_id: int, viewer_id: Optional[int], viewer_is_ad
         purchased = await has_purchased(item_id, viewer_id)
     item["viewer_has_purchased"] = purchased
     is_owner = bool(viewer_id) and item.get("seller_user_id") == viewer_id
-    if item["item_type"] == "proxy" and (purchased or is_owner or viewer_is_admin):
-        # 権限確認後にだけ secret_url を別クエリで取得する
+    # 購入者・出品者・管理者だけが中身を見られる(secret_unlocked)。
+    # ファイルは R2 のキーを渡さず、ダウンロード用ルートで権限を確認してから配る。
+    item["secret_unlocked"] = bool(purchased or is_owner or viewer_is_admin)
+    item["secret_url"] = None
+    item["secret_text"] = None
+    if item["secret_unlocked"] and item["item_type"] in ("proxy", "other"):
+        # 権限確認後にだけ secret_url / secret_text を別クエリで取得する
         full = await get_item_full(item_id)
-        item["secret_url"] = full.get("secret_url") if full else None
-    else:
-        item["secret_url"] = None
+        if full:
+            if item["item_type"] == "proxy":
+                item["secret_url"] = full.get("secret_url")
+            else:
+                item["secret_text"] = full.get("secret_text")
     return item
+
+
+async def purge_secret_file(item_id: int) -> Optional[str]:
+    """商品のファイル情報を消し、消したR2キーを返す(R2側の削除は呼び出し側で行う)。
+    通報対応などで運営が配布を止めたいときに使う。"""
+    _check_initialized()
+    conn = await _get_conn()
+    async with _lock:
+        cur = await conn.execute("SELECT secret_file_key FROM market_items WHERE id = ?", [item_id])
+        row = await cur.fetchone()
+        await cur.close()
+        key = (row["secret_file_key"] if row else None) or None
+        if key:
+            await conn.execute(
+                "UPDATE market_items SET secret_file_key = NULL, secret_file_name = NULL, "
+                "secret_file_size = NULL, updated_at = datetime('now') WHERE id = ?", [item_id])
+            await conn.commit()
+    return key
+
+
+async def get_download_target(item_id: int, viewer_id: Optional[int], viewer_is_admin: bool) -> Optional[dict]:
+    """購入者限定ファイルの配布用。購入者・出品者・管理者のときだけ
+    {'key': R2のキー, 'name': 表示名, 'size': バイト数} を返す。権限が無い/ファイルが無いなら None。
+    出品者が商品を削除(論理削除)した後も、購入者は取得できる。"""
+    _check_initialized()
+    if not viewer_id:
+        return None
+    item = await get_item_full(item_id)
+    if not item or item.get("item_type") != "other" or not item.get("secret_file_key"):
+        return None
+    allowed = bool(viewer_is_admin) or item.get("seller_user_id") == viewer_id
+    if not allowed:
+        allowed = await has_purchased(item_id, viewer_id)
+    if not allowed:
+        return None
+    return {"key": item["secret_file_key"], "name": item.get("secret_file_name") or "download",
+            "size": item.get("secret_file_size")}
 
 
 async def get_inventory(buyer_id: int) -> list[dict]:
@@ -633,7 +862,9 @@ async def get_inventory(buyer_id: int) -> list[dict]:
     async with _lock:
         cur = await conn.execute(
             "SELECT p.id AS purchase_id, p.price_paid, p.created_at AS purchased_at, "
-            "       i.id AS item_id, i.title, i.item_type, i.image_url, i.secret_url, "
+            "       i.id AS item_id, i.title, i.item_type, i.image_url, i.secret_url, i.secret_text, "
+            "       i.secret_file_name, i.secret_file_size, "
+            "       (i.secret_file_key IS NOT NULL AND i.secret_file_key != '') AS has_secret_file, "
             "       i.asset_url, i.is_official, i.status, i.is_adult, "
             "       u.username AS seller_username, u.public_id AS seller_public_id "
             "FROM market_purchases p "
