@@ -45,7 +45,12 @@ import security_guard
 # =========================================================
 TURNSTILE_SECRET = os.environ.get('TURNSTILE_SECRET', '')
 TURNSTILE_SITEKEY = os.environ.get('TURNSTILE_SITEKEY', '')
-FORM_SECRET = (os.environ.get('FLOOD_GUARD_SECRET') or os.environ.get('FLASK_SECRET_KEY') or 'change-me').encode()
+_fs = os.environ.get('FLOOD_GUARD_SECRET') or os.environ.get('FLASK_SECRET_KEY')
+if not _fs or _fs in ('change-me', 'super_secret_bbs_key_12345'):
+    import secrets as _secrets
+    _fs = _secrets.token_urlsafe(48)       # 弱い/未設定の鍵は使わない(再起動でフォームトークンが無効になるだけ)
+    print('[flood_guard] FLOOD_GUARD_SECRET / FLASK_SECRET_KEY が未設定のため、起動ごとのランダム鍵を使います')
+FORM_SECRET = _fs.encode()
 
 # --- 投稿ペース(端末ごと) ---
 REPLY_MIN_INTERVAL = 2.0                    # 同じ端末の連続投稿の最短間隔(秒)。従来の「IPごと3秒」を端末ごとに置き換え
