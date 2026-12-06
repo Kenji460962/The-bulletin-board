@@ -103,6 +103,7 @@ IMAGE_MAX_WAITING = 6                     # 待ち行列がこれを超えたら
 IMG_PER_MIN_TOKEN, IMG_PER_HOUR_TOKEN = 4, 30   # 端末(cookie)ごとの画像投稿: 1分4枚・1時間30枚(主役)
 IMG_PER_MIN_IP, IMG_PER_HOUR_IP = 30, 200        # IP全体(ゆるい上限。共有IPの全員分を想定): 1分30枚・1時間200枚
 IMG_PER_MIN_ANON, IMG_PER_HOUR_ANON = 2, 10      # cookieなし/偽造cookieの匿名枠(IP単位): 1分2枚・1時間10枚
+IMG_MAX_TOKENS_PER_IP = 20                       # 同じIPから10分に画像投稿で使われたcookieの種類がこれを超えたら、新しいcookieは匿名枠扱い(cookie偽造対策)
 IMG_PER_MIN_GLOBAL = 120                         # サイト全体(分散して撃ってくる攻撃対策)
 
 # PillowのDecompressionBombWarning(上限超え)を警告ではなく例外にする。上限そのものも保険として設定。
@@ -256,6 +257,7 @@ def set_abuse_handler(fn):
 # ---- 画像投稿の頻度制限(スライディングウィンドウ) ----
 _img_hits = {}                # key -> deque[timestamp]
 _img_global = deque()
+_img_tokens = {}              # ip_key -> {token: 最後に使った時刻}
 
 
 def _slide(dq: deque, now: float, window: float):
@@ -270,6 +272,14 @@ def image_rate_check(ip, token=None) -> int:
     now = time.monotonic()
     ipk = ip_key(ip) if ip else None
     limits = []                                   # (key, limit, window)
+    if valid_token(token) and ipk:
+        seen = _img_tokens.setdefault(ipk, {})
+        for t in [t for t, ts in seen.items() if now - ts > 600.0]:
+            seen.pop(t, None)
+        if token not in seen and len(seen) >= IMG_MAX_TOKENS_PER_IP:
+            token = None                          # cookieを使い捨てている疑い → 匿名枠
+        else:
+            seen[token] = now
     if valid_token(token):
         limits += [(('tk-m', token), IMG_PER_MIN_TOKEN, 60.0), (('tk-h', token), IMG_PER_HOUR_TOKEN, 3600.0)]
         if ipk:
@@ -292,6 +302,9 @@ def image_rate_check(ip, token=None) -> int:
     for key, _l, _w in limits:
         _img_hits[key].append(now)
     _img_global.append(now)
+    if len(_img_tokens) > TRACK_MAX_KEYS:
+        for k in [k for k, d in _img_tokens.items() if not d or now - max(d.values()) > 600.0]:
+            _img_tokens.pop(k, None)
     if len(_img_hits) > TRACK_MAX_KEYS:                # メモリ保護: 古いものを掃除
         for k in [k for k, dq in _img_hits.items() if not dq or now - dq[-1] > 3600]:
             _img_hits.pop(k, None)
@@ -328,6 +341,7 @@ class GuardMiddleware:
         self._ban_sent = set()     # 自動BANを依頼済みのcookie値
         self._inflight = {}        # (種別, 値) -> 処理中のリクエスト数
         self._inflight_total = 0
+        self._last_prune = 0.0
 
     async def __call__(self, scope, receive, send):
         if scope['type'] != 'http':            # WebSocket等はそのまま通す
@@ -372,8 +386,10 @@ class GuardMiddleware:
                 self._violate(idents if k[0] != 'ip' else [k], now)
                 return await self._reject(send, 429, 'リクエストが多すぎます。少し待ってからお試しください。', int(window - (now - dq[0])) + 1)
             dq.append(now)
-        if len(self._hits) > TRACK_MAX_KEYS:
+        if len(self._hits) > TRACK_MAX_KEYS and now - self._last_prune > 10.0:   # 全走査を毎リクエストで走らせない(自己DoS防止)
+            self._last_prune = now
             self._prune(now)
+            self._evict_oldest()
 
         # ---- 同時処理数: 過負荷時の選別と、1人(1IP)が枠を独占するのを防ぐ ----
         if self._inflight_total >= LOAD_SHED_INFLIGHT and (kind == 'anon' or not known):
@@ -539,6 +555,16 @@ class GuardMiddleware:
             print(f"[security_guard] 悪質な送信の繰り返しにより自動BANを依頼: {info.get('reason')}")
         except Exception as e:
             print(f"[security_guard] 自動BANの依頼に失敗: {e}")
+
+    def _evict_oldest(self):
+        """掃除しても上限を超えるとき(使い捨てCookieの大量生成)、古いものから半分まで捨ててメモリを守る。"""
+        half = TRACK_MAX_KEYS // 2
+        if len(self._hits) > TRACK_MAX_KEYS:
+            for k in sorted(self._hits, key=lambda x: self._hits[x][-1] if self._hits[x] else 0)[:len(self._hits) - half]:
+                self._hits.pop(k, None)
+        if len(self._token_seen) > TRACK_MAX_KEYS:
+            for k in sorted(self._token_seen, key=self._token_seen.get)[:len(self._token_seen) - half]:
+                self._token_seen.pop(k, None)
 
     def _prune(self, now):
         for table, ttl in ((self._hits, 120), (self._violations, 120), (self._new_tokens, 120)):
