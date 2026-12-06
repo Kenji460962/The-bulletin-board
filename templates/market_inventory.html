@@ -26,6 +26,8 @@ a{color:#2563eb;text-decoration:none}
 .btn-unapply{background:#e5e7eb;color:#333}
 .equipped-badge{font-size:11px;border-radius:6px;padding:2px 6px;background:#d1fae5;color:#065f46;font-weight:bold}
 .equipped-note{font-size:12px;color:#065f46;margin-top:6px}
+.secret-text{white-space:pre-wrap;line-height:1.7;font-size:13px;color:#064e3b;word-break:break-word}
+.secret-label{font-size:11px;font-weight:bold;color:#047857;margin-bottom:4px}
 .apply-row{margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 </style>
 </head>
@@ -48,7 +50,21 @@ a{color:#2563eb;text-decoration:none}
         <div class="title"><a href="/market/item/{{ p.item_id }}">{{ p.title }}</a></div>
         <div class="meta">{{ p.price_paid }} pt で購入 ・ {{ p.purchased_at }} ・ 出品者: {{ p.seller_name }}</div>
         {% if p.item_type == 'proxy' and p.secret_url %}
-        <div class="secret">🔓 <a href="{{ p.secret_url }}" target="_blank" rel="noopener noreferrer">{{ p.secret_url }}</a></div>
+        <div class="secret"><a href="{{ p.secret_url }}" target="_blank" rel="noopener noreferrer">{{ p.secret_url }}</a></div>
+        {% endif %}
+
+        {% if p.item_type == 'other' %}
+          {% if p.is_adult %}
+          <div class="meta" style="margin-top:8px">18歳以上のコンテンツのため、内容は商品ページで確認してください。</div>
+          {% elif p.secret_text or p.has_secret_file %}
+          <div class="secret">
+            <div class="secret-label">購入者限定コンテンツ</div>
+            {% if p.secret_text %}<div class="secret-text">{{ p.secret_text }}</div>{% endif %}
+            {% if p.has_secret_file %}<div style="margin-top:8px"><a class="btn" href="/market/item/{{ p.item_id }}/download">ファイルをダウンロード</a> <span class="meta">{{ p.secret_file_name }}</span></div>{% endif %}
+          </div>
+          {% else %}
+          <div class="meta" style="margin-top:8px">出品者が内容を設定していません。商品ページを確認してください。</div>
+          {% endif %}
         {% endif %}
 
         {% if p.item_type == 'wallpaper' %}
