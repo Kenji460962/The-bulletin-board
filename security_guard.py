@@ -46,8 +46,10 @@ app.py から次のように使う(app.py 側の変更は同梱の app.py に反
 import asyncio
 import contextvars
 import io
+import ipaddress
 import json
 import os
+import re
 import time
 import warnings
 from collections import deque
@@ -193,9 +195,6 @@ async def run_image_job(func, *args):
 # =========================================================
 # 識別(IP・端末)
 # =========================================================
-import ipaddress
-import re
-
 _TOKEN_OK = re.compile(r'^[A-Za-z0-9_\-]+$')
 
 
@@ -318,12 +317,88 @@ class _BodyTooLarge(Exception):
     pass
 
 
+# =========================================================
+# クライアントIPの判定(プロキシヘッダーの詐称対策)
+# =========================================================
+# CF-Connecting-IP / X-Forwarded-For はクライアントが付けられるヘッダー。
+# 直の接続元(ピア)が信頼できるプロキシのときだけ採用しないと、
+# ヘッダーを詐称してIP単位の制限・BAN・匿名枠を丸ごとすり抜けられる。
+_CLOUDFLARE_NETS = (
+    '173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22', '141.101.64.0/18',
+    '108.162.192.0/18', '190.93.240.0/20', '188.114.96.0/20', '197.234.240.0/22', '198.41.128.0/17',
+    '162.158.0.0/15', '104.16.0.0/13', '104.24.0.0/14', '172.64.0.0/13', '131.0.72.0/22',
+    '2400:cb00::/32', '2606:4700::/32', '2803:f800::/32', '2405:b500::/32', '2405:8100::/32',
+    '2a06:98c0::/29', '2c0f:f248::/32',
+)
+
+
+def _build_trusted_proxy_nets():
+    nets = [ipaddress.ip_network('127.0.0.0/8'), ipaddress.ip_network('::1/128')]
+    for item in os.environ.get('TRUSTED_PROXY_CIDRS', '').split(','):
+        item = item.strip()
+        if not item:
+            continue
+        try:
+            nets.append(ipaddress.ip_network(item, strict=False))
+        except ValueError:
+            print(f'[security_guard] TRUSTED_PROXY_CIDRS の書式が不正です(無視します): {item}')
+    # TCPの送信元アドレスは詐称できないため、CloudflareのIP帯を信頼しても安全(既定=有効)。
+    # オリジンがCloudflare配下でしか届かない構成では必須。0 で無効化できる。
+    if os.environ.get('TRUST_CLOUDFLARE', '1') != '0':
+        for item in _CLOUDFLARE_NETS:
+            nets.append(ipaddress.ip_network(item))
+    return tuple(nets)
+
+
+TRUSTED_PROXY_NETS = _build_trusted_proxy_nets()
+
+
+def normalize_ip(value):
+    """IP文字列を正規化する(ポート・角括弧・引用符を落とし、不正ならNone)。"""
+    if not value:
+        return None
+    v = str(value).strip().strip('"').strip()
+    if v.startswith('['):                       # [2001:db8::1]:443
+        v = v[1:].split(']', 1)[0]
+    elif v.count(':') == 1:                     # 203.0.113.5:5678
+        host, _, port = v.rpartition(':')
+        if port.isdigit():
+            v = host
+    try:
+        return str(ipaddress.ip_address(v))
+    except ValueError:
+        return None
+
+
+def _peer_is_trusted_proxy(peer) -> bool:
+    try:
+        addr = ipaddress.ip_address(peer)
+    except (ValueError, TypeError):
+        return False
+    return any(addr in net for net in TRUSTED_PROXY_NETS)
+
+
+def resolve_client_ip(peer, cf_header=None, xff=None, real=None) -> str:
+    """ピアが信頼できるプロキシのときだけ、転送ヘッダーから元のクライアントIPを採用する。"""
+    if _peer_is_trusted_proxy(peer):
+        raw = cf_header or real or xff
+        if raw:
+            ip = normalize_ip(str(raw).split(',')[0])     # X-Forwarded-For は左端が元のクライアント
+            if ip:
+                return ip
+    return normalize_ip(peer) or peer or 'unknown'
+
+
 def _client_ip(scope) -> str:
-    for k, v in scope.get('headers', []):
-        if k == b'cf-connecting-ip':
-            return v.decode('latin-1').strip()[:64]
+    headers = {k: v for k, v in scope.get('headers', [])}
     c = scope.get('client')
-    return c[0] if c else 'unknown'
+    peer = c[0] if c else None
+    return resolve_client_ip(
+        peer,
+        cf_header=(headers.get(b'cf-connecting-ip') or b'').decode('latin-1'),
+        xff=(headers.get(b'x-forwarded-for') or b'').decode('latin-1'),
+        real=(headers.get(b'x-real-ip') or b'').decode('latin-1'),
+    )[:64]
 
 
 class GuardMiddleware:
