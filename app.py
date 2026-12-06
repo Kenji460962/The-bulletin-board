@@ -715,7 +715,7 @@ async def _thread_ws_identity(websocket: WebSocket) -> dict:
         return {'id': f"m:{member_id}", 'guest': False,
                 'username': username or '(名前なし)', 'public_id': public_id or ''}
 
-    ip = websocket.headers.get('cf-connecting-ip') or (websocket.client.host if websocket.client else None)
+    ip = _ip_from_ws(websocket)
     guest_id = get_daily_user_id(ip) if ip else secrets.token_hex(3)
     token = None
     try:
@@ -728,7 +728,7 @@ async def _thread_ws_identity(websocket: WebSocket) -> dict:
 @app.websocket('/ws/thread/{thread_id}')
 async def thread_ws(websocket: WebSocket, thread_id: int):
     # 同時接続数の上限(端末ごと・IPごと・サイト全体)。クライアントは接続に失敗すると間隔を空けて再接続する。
-    _ws_ip = websocket.headers.get('cf-connecting-ip') or (websocket.client.host if websocket.client else None)
+    _ws_ip = _ip_from_ws(websocket)
     _ws_tok = websocket.cookies.get('user_bbs_token')
     if not flood_guard.ws_acquire(_ws_ip, _ws_tok):
         await websocket.close(code=1013)
@@ -1679,14 +1679,114 @@ def resolve_op_user_id(thread_row: dict):
     return get_daily_user_id(ip) if ip else None
 
 
+# =========================
+# クライアントIPの判定(プロキシヘッダーの詐称対策)
+# =========================
+# CF-Connecting-IP / X-Forwarded-For はクライアントが自由に付けられるヘッダーなので、
+# 直の接続元(ピア)が信頼できるプロキシのときだけ採用する。
+# 直接オリジンへ繋いでヘッダーを詐称されると、IP単位のレート制限・BAN・AdGemのIP許可判定を
+# すべてすり抜けられてしまうため。
+#   TRUSTED_PROXY_CIDRS : 信頼するプロキシのCIDR(カンマ区切り)。既定はループバックのみ。
+#   TRUST_CLOUDFLARE     : Cloudflareの公開IP帯も信頼するか(既定=1)。TCPの送信元アドレスは詐称できないため、
+#                          CloudflareのIP帯を信頼しても安全。オリジンがCloudflare経由でしか届かない構成では必須。
+#                          0 にすると「ループバック + TRUSTED_PROXY_CIDRS」だけを信頼する。
+_CLOUDFLARE_NETS = (
+    '173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22', '141.101.64.0/18',
+    '108.162.192.0/18', '190.93.240.0/20', '188.114.96.0/20', '197.234.240.0/22', '198.41.128.0/17',
+    '162.158.0.0/15', '104.16.0.0/13', '104.24.0.0/14', '172.64.0.0/13', '131.0.72.0/22',
+    '2400:cb00::/32', '2606:4700::/32', '2803:f800::/32', '2405:b500::/32', '2405:8100::/32',
+    '2a06:98c0::/29', '2c0f:f248::/32',
+)
+
+
+def _build_trusted_proxy_nets():
+    nets = [ipaddress.ip_network('127.0.0.0/8'), ipaddress.ip_network('::1/128')]
+    for item in os.environ.get('TRUSTED_PROXY_CIDRS', '').split(','):
+        item = item.strip()
+        if not item:
+            continue
+        try:
+            nets.append(ipaddress.ip_network(item, strict=False))
+        except ValueError:
+            print(f"TRUSTED_PROXY_CIDRS の書式が不正です(無視します): {item}")
+    if os.environ.get('TRUST_CLOUDFLARE', '1') != '0':
+        for item in _CLOUDFLARE_NETS:
+            nets.append(ipaddress.ip_network(item))
+    return tuple(nets)
+
+
+TRUSTED_PROXY_NETS = _build_trusted_proxy_nets()
+
+
+def normalize_ip(value):
+    """IP文字列を正規化する(ポート・角括弧・引用符を落とし、不正ならNone)。"""
+    if not value:
+        return None
+    v = str(value).strip().strip('"').strip()
+    if v.startswith('['):                       # [2001:db8::1]:443
+        v = v[1:].split(']', 1)[0]
+    elif v.count(':') == 1:                     # 203.0.113.5:5678
+        host, _, port = v.rpartition(':')
+        if port.isdigit():
+            v = host
+    try:
+        return str(ipaddress.ip_address(v))
+    except ValueError:
+        return None
+
+
+def _peer_is_trusted_proxy(peer):
+    try:
+        addr = ipaddress.ip_address(peer)
+    except (ValueError, TypeError):
+        return False
+    return any(addr in net for net in TRUSTED_PROXY_NETS)
+
+
+def _resolve_client_ip(peer, cf_header=None, xff=None, real=None):
+    """ピアが信頼できるプロキシのときだけ、転送ヘッダーから元のクライアントIPを採用する。"""
+    if _peer_is_trusted_proxy(peer):
+        raw = cf_header or real or xff
+        if raw:
+            candidate = str(raw).split(',')[0]      # X-Forwarded-For は左端が元のクライアント
+            ip = normalize_ip(candidate)
+            if ip:
+                return ip
+    return normalize_ip(peer) or peer
+
+
 def get_client_ip(request: Request):
+    peer = request.client.host if request.client else None
+    return _resolve_client_ip(
+        peer,
+        cf_header=request.headers.get('CF-Connecting-IP'),
+        xff=request.headers.get('X-Forwarded-For'),
+        real=request.headers.get('X-Real-IP'),
+    )
 
-    ip = request.headers.get('CF-Connecting-IP')
 
-    if not ip:
-        ip = request.client.host if request.client else None
+def _ip_from_scope(scope):
+    """ASGI scope(生のheaders)からクライアントIPを決める。ミドルウェア用。"""
+    headers = {k: v for k, v in scope.get('headers', [])}
+    client = scope.get('client')
+    peer = client[0] if client else None
+    return _resolve_client_ip(
+        peer,
+        cf_header=(headers.get(b'cf-connecting-ip') or b'').decode('latin-1'),
+        xff=(headers.get(b'x-forwarded-for') or b'').decode('latin-1'),
+        real=(headers.get(b'x-real-ip') or b'').decode('latin-1'),
+    )
 
-    return ip
+
+def _ip_from_ws(websocket):
+    """WebSocket のヘッダー(str キー)からクライアントIPを決める。"""
+    peer = websocket.client.host if websocket.client else None
+    return _resolve_client_ip(
+        peer,
+        cf_header=websocket.headers.get('cf-connecting-ip'),
+        xff=websocket.headers.get('x-forwarded-for'),
+        real=websocket.headers.get('x-real-ip'),
+    )
 
 
 PROXYCHECK_API_KEY = os.environ.get('PROXYCHECK_API_KEY', '')
@@ -1727,6 +1827,13 @@ async def is_proxy_or_vpn(ip):
         is_proxy = False
 
     _PROXY_CHECK_CACHE[ip] = {"is_proxy": is_proxy, "checked_at": now}
+    # 定期掃除(2分間隔)を待たずに、その場で上限を守る。上限を超えたら古いものから捨てる。
+    if len(_PROXY_CHECK_CACHE) > 20000:
+        for k in [k for k, v in _PROXY_CHECK_CACHE.items() if now - v.get("checked_at", 0) > _PROXY_CACHE_TTL]:
+            _PROXY_CHECK_CACHE.pop(k, None)
+        if len(_PROXY_CHECK_CACHE) > 20000:
+            for k in sorted(_PROXY_CHECK_CACHE, key=lambda x: _PROXY_CHECK_CACHE[x].get("checked_at", 0))[:len(_PROXY_CHECK_CACHE) - 10000]:
+                _PROXY_CHECK_CACHE.pop(k, None)
     return is_proxy
 
 
@@ -1958,7 +2065,7 @@ async def is_banned_request(request: Request, client_ip) -> bool:
 
 
 async def ws_is_banned(websocket: WebSocket) -> bool:
-    ip = websocket.headers.get('cf-connecting-ip') or (websocket.client.host if websocket.client else None)
+    ip = _ip_from_ws(websocket)
     token = websocket.cookies.get('user_bbs_token')
     dev_token = websocket.cookies.get(BAN_DEV_COOKIE)
     device_hash = get_device_hash(websocket.headers)
@@ -3208,9 +3315,7 @@ def _site_presence_touch_scope(scope):
                'username': session.get('member_username') or '(名前なし)',
                'public_id': session.get('member_public_id') or ''}
     else:
-        ip = (headers.get(b'cf-connecting-ip') or b'').decode('latin-1').strip()
-        if not ip and scope.get('client'):
-            ip = scope['client'][0]
+        ip = _ip_from_scope(scope)
         guest_id = get_daily_user_id(ip) if ip else secrets.token_hex(3)
         cookies = headers.get(b'cookie', b'').decode('latin-1')
         token = None
@@ -3689,7 +3794,11 @@ async def archive_view(request: Request, thread_id: int):
             except Exception:
                 pass
         if r.get('content'):
-            r['content'] = re.sub(r'(https?://[^\s<>]+)', r'<a href="\1" target="_blank" style="color: #38bdf8; text-decoration: underline;">\1</a>', str(r['content']))
+            # 以前は本文をエスケープせずに正規表現でリンク化していたため、過去ログに残った
+            # <script> などがそのまま実行されうるXSSがあった。保存時に html.escape された
+            # テキストが入っているので、いったん戻してから linkify(全文字をエスケープして
+            # URLだけを<a>にする)で組み立て直す。タグは必ず無害化され、&gt;&gt;1 も正しく出る。
+            r['content'] = linkify(html.unescape(str(r['content'])))
 
     return templates.TemplateResponse(request, 'archive_view.html', {
         'thread': thread, 'replies': replies, 'archived_at': payload.get('archived_at')
@@ -3705,22 +3814,59 @@ def _archive_secret_ok(request) -> bool:
     return bool(ARCHIVE_SECRET) and hmac.compare_digest(got.encode(), ARCHIVE_SECRET.encode())
 
 
+def _is_internal_ip(addr) -> bool:
+    """内部・予約アドレス(SSRFの到達先になりうるもの)か。"""
+    return (addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_reserved
+            or addr.is_multicast or addr.is_unspecified)
+
+
 def _safe_external_https_url(u: str) -> bool:
-    """SSRF対策: https かつ、localhost・IPアドレス直書きでないホストだけ許可する。"""
+    """SSRF対策: https かつ、外部の公開ホストだけ許可する。
+
+    以前は「ホスト名がIPアドレスの直書きでなければ許可」だったため、
+    127.0.0.1 や 169.254.169.254(クラウドのメタデータ)へ解決されるドメイン
+    (例: 127.0.0.1.nip.io)を渡すとそのまま内部へ到達できた。
+    名前解決した結果のIPが内部・予約アドレスなら拒否する。
+    (名前解決と接続の間でIPを差し替えるDNSリバインディングは、社内DNSの
+     制御か、下の _SSRF_ALLOWED_HOSTS による明示許可で塞ぐ)"""
     from urllib.parse import urlparse
     import ipaddress as _ipa
+    import socket as _socket
     try:
         p = urlparse(u or '')
-        host = (p.hostname or '').lower()
-        if p.scheme != 'https' or not host or host == 'localhost' or host.endswith('.local'):
+        host = (p.hostname or '').lower().rstrip('.')
+        if p.scheme != 'https' or not host:
+            return False
+        if p.username or p.password:            # user:pass@host 形式は使わない
+            return False
+        if host == 'localhost' or host.endswith('.localhost') or host.endswith('.local') or host.endswith('.internal'):
+            return False
+        # 移行先の標準ドメインだけを既定許可し、独自ドメインは環境変数で完全一致指定する。
+        # 公開DNS名から内部IPへ解決する手法や、攻撃者管理ドメインへの任意アクセスを減らす。
+        if host not in _SSRF_ALLOWED_HOSTS and not (host == 'supabase.co' or host.endswith('.supabase.co')):
             return False
         try:
+            # IP literal は移行先として不要なので拒否(公開IP直指定も許可しない)。
             _ipa.ip_address(host)
             return False
         except ValueError:
-            return True
+            pass
+        try:
+            addrs = {info[4][0] for info in _socket.getaddrinfo(host, 443, type=_socket.SOCK_STREAM)}
+        except Exception:
+            return False                        # 解決できないホストは許可しない
+        if not addrs:
+            return False
+        for a in addrs:
+            if _is_internal_ip(_ipa.ip_address(a)):
+                return False
+        return True
     except Exception:
         return False
+
+
+# SSRFチェックを通す必要がある相手(社内DNSやIP直指定が必要な既知のホスト)だけを明示的に並べる。
+_SSRF_ALLOWED_HOSTS = {h.strip().lower() for h in os.environ.get('SSRF_ALLOWED_HOSTS', '').split(',') if h.strip()}
 
 
 def _fetch_all_from_supabase(sb_url, sb_key, table, columns):
@@ -3744,7 +3890,8 @@ def _fetch_all_from_supabase(sb_url, sb_key, table, columns):
             f"{sb_url.rstrip('/')}/rest/v1/{table}",
             params={"select": columns, "order": "id.asc"},
             headers=headers,
-            timeout=30
+            timeout=30,
+            follow_redirects=False,  # リダイレクトで内部宛先へ転送されるSSRFを防ぐ
         )
         if resp.status_code not in (200, 206):
             raise Exception(f"{table}取得エラー: {resp.status_code} {resp.text[:300]}")
@@ -5025,6 +5172,12 @@ async def thread_view(request: Request, thread_id: int):
                      request.cookies.get('user_bbs_token'), request.cookies.get(BAN_DEV_COOKIE), get_device_hash(request.headers), get_fp(request.cookies)]
                 )
                 LAST_REPLY_SIGNATURES[reply_signature] = signature_now
+                if len(LAST_REPLY_SIGNATURES) > 20000:      # 二重送信の判定は数秒で足りる。上限を超えたら古いものから捨てる
+                    for _k in [k for k, v in LAST_REPLY_SIGNATURES.items() if signature_now - v > 10]:
+                        LAST_REPLY_SIGNATURES.pop(_k, None)
+                    if len(LAST_REPLY_SIGNATURES) > 20000:
+                        for _k in sorted(LAST_REPLY_SIGNATURES, key=LAST_REPLY_SIGNATURES.get)[:len(LAST_REPLY_SIGNATURES) - 10000]:
+                            LAST_REPLY_SIGNATURES.pop(_k, None)
                 res = await execute_query("SELECT * FROM replies WHERE thread_id = ? ORDER BY id DESC LIMIT 1", [thread_id])
                 new_reply = res[0] if res else None
                 if new_reply:
@@ -10460,7 +10613,17 @@ class _OriginAndHeadersMiddleware:
 
     def __init__(self, app):
         self.app = app
-        self._allowed = {h for h in (ADMIN_HOST, (urlparse(MAIN_ORIGIN).hostname or '').lower()) if h}
+        self._allowed = {h for h in (self._host_of('//' + ADMIN_HOST) if ADMIN_HOST else '',
+                                     self._host_of(MAIN_ORIGIN)) if h}
+
+    @staticmethod
+    def _host_of(url: str) -> str:
+        """URLからホスト名だけを取り出す(ポート・末尾ドット・IPv6ブラケットを正規化)。"""
+        try:
+            host = (urlparse(url).hostname or '').lower().rstrip('.')
+        except Exception:
+            return ''
+        return host
 
     def _origin_ok(self, scope) -> bool:
         hdr = {k: v for k, v in scope.get('headers', [])}
@@ -10468,12 +10631,16 @@ class _OriginAndHeadersMiddleware:
         if not src:
             ref = (hdr.get(b'referer') or b'').decode('latin-1').strip()
             if not ref:
-                return True
+                # Origin も Referer も無い。ブラウザはクロスサイトのPOSTに必ずOriginを付けるので、
+                # ここに来るのは curl やサーバー間通信(および no-referrer 指定)。
+                # Sec-Fetch-Site があれば、それで判断する(Refererを消してもcross-siteと分かる)。
+                site = (hdr.get(b'sec-fetch-site') or b'').decode('latin-1').strip().lower()
+                return site not in ('cross-site', 'same-site')
             src = ref
-        if src == 'null':
+        if src == 'null':                       # file:// や sandbox の iframe など
             return False
-        host = (urlparse(src).hostname or '').lower()
-        mine = (hdr.get(b'host') or b'').decode('latin-1').split(':')[0].strip().lower()
+        host = self._host_of(src)
+        mine = self._host_of(f"//{(hdr.get(b'host') or b'').decode('latin-1').strip()}")
         return bool(host) and (host == mine or host in self._allowed)
 
     async def __call__(self, scope, receive, send):
