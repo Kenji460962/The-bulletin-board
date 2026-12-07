@@ -21,12 +21,18 @@
     .mh-dock > * { pointer-events: auto; }
 
     @media (min-width: 768px) {
-        /* PC: 普段は右の広告欄の一番上にボタン、広告は欄の中央に置く。
-           とくちゃんが登場している間だけ(html.mh-open)、広告を下に寄せて、上にキャラと吹き出しの場所を作る */
+        /* PC: 普段は広告を右の広告欄の縦中央に置き、ボタンは「広告より上の空き(ヘッダーの下〜広告の上)」の真ん中に置く。
+           とくちゃんが登場している間だけ(html.mh-open)、広告を下に寄せて、上にキャラと吹き出しの場所を作る。
+           --mh-ad-h は広告欄の中身の高さ(「スポンサーリンク」の見出し+広告の250px) */
+        :root { --mh-head-h: 65px; --mh-ad-h: 268px; }
         .ad-space-pc { justify-content: center; }
-        .mh-dock { left: auto; right: 15px; top: 75px; bottom: auto; width: 300px; align-items: stretch; }
+        .mh-dock {
+            left: auto; right: 15px; bottom: auto; width: 300px; align-items: stretch;
+            top: calc(var(--mh-head-h) + (100vh - var(--mh-head-h) - var(--mh-ad-h)) / 4);
+            transform: translateY(-50%);
+        }
         html.mh-open .ad-space-pc { justify-content: flex-end; padding-top: 10px; }
-        html.mh-open .mh-dock { top: auto; bottom: 290px; }
+        html.mh-open .mh-dock { top: auto; bottom: 290px; transform: none; }
     }
 
     .mh-btn {
@@ -86,7 +92,9 @@
         }
     }
     @media (min-width: 768px) {
-        .mh-btn { width: 100%; border-radius: 6px; }
+        .mh-btn { width: 100%; border-radius: 6px; font-size: 14.5px; padding: 11px 16px; }
+        .mh-btn .mh-face { width: 28px; height: 28px; }
+        .mh-btn .mh-face svg { width: 17px; height: 17px; }
     }
 
     .mh-panel { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 2px; }
