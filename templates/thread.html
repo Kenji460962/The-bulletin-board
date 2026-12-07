@@ -2551,5 +2551,36 @@ window.MY_PUBLIC_ID = {{ ((current_member.public_id if current_member else '') o
     };
 })();
 </script>
+<script>
+(function () {
+    // スマホ: 「書き込む」を押しても入力欄からフォーカスを外さない(キーボードが閉じて画面が動き、クリックが外れるのを防ぐ)
+    var form = document.getElementById('bbsForm');
+    var btn = document.getElementById('submit-btn');
+    var ta = form && form.querySelector('textarea[name="content"]');
+    if (!form || !btn || !ta) return;
+
+    function keepFocus(e) {
+        if (document.activeElement === ta) e.preventDefault();
+    }
+    btn.addEventListener('pointerdown', keepFocus);
+    btn.addEventListener('mousedown', keepFocus);
+
+    // iOS Safari向け: タッチ終了時に自分で送信して、フォーカス移動を起こさせない
+    var armed = false;
+    btn.addEventListener('touchstart', function () {
+        armed = (document.activeElement === ta);
+    }, { passive: true });
+    btn.addEventListener('touchend', function (e) {
+        if (!armed) return;
+        armed = false;
+        var t = e.changedTouches && e.changedTouches[0];
+        var el = t && document.elementFromPoint(t.clientX, t.clientY);
+        if (!el || !btn.contains(el)) return;
+        e.preventDefault();
+        if (typeof form.requestSubmit === 'function') form.requestSubmit();
+        else form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+    });
+})();
+</script>
 </body>
 </html>
