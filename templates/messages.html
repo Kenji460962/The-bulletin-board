@@ -885,6 +885,7 @@
             </div>`;
         const input = $('msg-input');
         $('send-btn').addEventListener('click', sendMessage);
+        keepKeyboardOnSend($('send-btn'), input);
         input.addEventListener('keydown', (e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendMessage(); }
         });
@@ -903,6 +904,23 @@
         });
         $('img-preview-remove').addEventListener('click', clearPendingImage);
         $('reply-cancel').addEventListener('click', clearReply);
+    }
+    // スマホ: 送信ボタンを押しても入力欄からフォーカスを外さない(キーボードが閉じて画面が動き、クリックが外れるのを防ぐ)
+    function keepKeyboardOnSend(btn, input) {
+        function keepFocus(e) { if (document.activeElement === input) e.preventDefault(); }
+        btn.addEventListener('pointerdown', keepFocus);
+        btn.addEventListener('mousedown', keepFocus);
+        let armed = false;
+        btn.addEventListener('touchstart', () => { armed = (document.activeElement === input); }, { passive: true });
+        btn.addEventListener('touchend', (e) => {
+            if (!armed) return;
+            armed = false;
+            const t = e.changedTouches && e.changedTouches[0];
+            const hit = t && document.elementFromPoint(t.clientX, t.clientY);
+            if (!hit || !btn.contains(hit)) return;
+            e.preventDefault();
+            sendMessage();
+        });
     }
     function showError(msg) { const n = $('send-error'); if (n) { n.textContent = msg; n.style.display = 'block'; } }
     function hideError() { const n = $('send-error'); if (n) n.style.display = 'none'; }
