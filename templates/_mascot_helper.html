@@ -21,9 +21,9 @@
     .mh-dock > * { pointer-events: auto; }
 
     @media (min-width: 768px) {
-        /* PC: 普段は右の広告欄の一番上にボタン、そのすぐ下に広告を置く。
+        /* PC: 普段は右の広告欄の一番上にボタン、広告は欄の中央に置く。
            とくちゃんが登場している間だけ(html.mh-open)、広告を下に寄せて、上にキャラと吹き出しの場所を作る */
-        .ad-space-pc { justify-content: flex-start; padding-top: 96px; }
+        .ad-space-pc { justify-content: center; }
         .mh-dock { left: auto; right: 15px; top: 75px; bottom: auto; width: 300px; align-items: stretch; }
         html.mh-open .ad-space-pc { justify-content: flex-end; padding-top: 10px; }
         html.mh-open .mh-dock { top: auto; bottom: 290px; }
