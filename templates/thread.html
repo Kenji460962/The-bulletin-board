@@ -574,6 +574,49 @@
     #search-panel mark { background: rgba(250, 204, 21, .45); color: inherit; border-radius: 2px; padding: 0 1px; }
     #search-panel .sp-more { margin: 4px 8px 8px; padding: 6px; font-size: 12px; cursor: pointer; background: none;
         color: inherit; border: 1px solid var(--border-color); border-radius: 6px; }
+    #search-panel .sp-progress { flex: none; height: 3px; margin: 6px 12px 0; background: rgba(127,127,127,.2); border-radius: 2px;
+        overflow: hidden; opacity: 0; transition: opacity .1s; }
+    #search-panel .sp-progress.on { opacity: 1; transition: opacity .15s .3s; }   /* すぐ終わる検索では出さない(0.3秒たっても続くときだけ表示) */
+    #search-panel .sp-progress span { display: block; height: 100%; width: 0; background: var(--accent-color); transition: width .3s; }
+    #search-panel .sp-progress.indet span { width: 35%; animation: sp-slide 1s ease-in-out infinite; }
+    @keyframes sp-slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
+    @media (prefers-reduced-motion: reduce) { #search-panel .sp-progress.indet span { animation: none; width: 100%; opacity: .5; } }
+    #search-panel .sp-adv-toggle { border: 1px solid var(--border-color); background: none; color: inherit; border-radius: 6px;
+        padding: 0 9px; cursor: pointer; display: inline-flex; align-items: center; }
+    #search-panel .sp-adv-toggle svg { width: 16px; height: 16px; display: block; }
+    #search-panel .sp-adv-toggle[aria-expanded="true"] { background: var(--accent-color); color: #0f172a; border-color: var(--accent-color); }
+    #search-panel .sp-adv { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 8px;
+        border-bottom: 1px solid var(--border-color); overflow-y: auto; max-height: 40vh; }
+    #search-panel .sp-adv[hidden] { display: none; }
+    #search-panel .sp-field { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--text-muted); min-width: 0; }
+    #search-panel .sp-field input, #search-panel .sp-field select { font-size: 14px; padding: 6px 8px; border-radius: 6px; min-width: 0;
+        border: 1px solid var(--border-color); background: transparent; color: var(--text-main); font-family: inherit; }
+    #search-panel .sp-field select option { color: #111; }
+    #search-panel .sp-check { flex-direction: row; align-items: center; gap: 6px; font-size: 13px; color: var(--text-main); }
+    #search-panel .sp-check input { width: 16px; height: 16px; padding: 0; }
+    #search-panel .sp-hint { grid-column: 1 / -1; font-size: 11px; color: var(--text-muted); line-height: 1.5; }
+    #search-panel .sp-clear { grid-column: 1 / -1; justify-self: end; font-size: 12px; padding: 4px 10px; cursor: pointer; background: none;
+        color: inherit; border: 1px solid var(--border-color); border-radius: 6px; }
+    @media (max-width: 767px) {
+        #search-panel .sp-adv { grid-template-columns: 1fr; }
+        #search-panel .sp-field input, #search-panel .sp-field select { font-size: 16px; }
+    }
+    /* 未読み込みレスの引用を、その場で見せるシート */
+    #missing-post-sheet { position: fixed; inset: 0; z-index: 2500; display: flex; align-items: flex-end; justify-content: center;
+        background: rgba(0,0,0,.45); }
+    #missing-post-sheet .mp-card { width: min(560px, 100%); max-height: 78vh; overflow-y: auto; background: var(--bg-color); color: var(--text-main);
+        border: 1px solid var(--border-color); border-radius: 12px 12px 0 0; padding: 12px 12px calc(12px + env(safe-area-inset-bottom, 0px)); }
+    @media (min-width: 768px) {
+        #missing-post-sheet { align-items: center; }
+        #missing-post-sheet .mp-card { border-radius: 12px; padding-bottom: 12px; }
+    }
+    #missing-post-sheet .mp-head { font-size: 12px; color: var(--text-muted); margin-bottom: 8px; }
+    #missing-post-sheet .mp-body { font-size: 14px; }
+    #missing-post-sheet .mp-body .post-item { margin: 0 !important; }
+    #missing-post-sheet .mp-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+    #missing-post-sheet .mp-actions button { font-size: 13px; padding: 7px 12px; border-radius: 6px; cursor: pointer; font-family: inherit;
+        border: 1px solid var(--border-color); background: none; color: inherit; }
+    #missing-post-sheet .mp-actions .mp-jump { background: var(--accent-color); color: #0f172a; border-color: var(--accent-color); font-weight: 700; }
     </style>
 <link rel="stylesheet" href="/static/season.css?v=20261126a">
 <script src="/static/season.js?v=20261126a"></script>
@@ -1412,9 +1455,10 @@
         });
 
         // 新規レス要素のDOM描画
-        function appendReply(reply) {
+        function appendReply(reply, opts) {
+            const detached = !!(opts && opts.detached);   // true: 一覧へは追加せず、要素だけ返す(引用プレビュー用)
             if (!container) return;
-            if (document.querySelector(`[data-reply-id="${reply.id}"]`)) return;
+            if (!detached && document.querySelector(`[data-reply-id="${reply.id}"]`)) return;
 
             const replyCount = Number(reply.post_num) || (container.querySelectorAll('.post-item').length + 1);
 
@@ -1507,8 +1551,16 @@
                 ${imgHtml}
             `;
 
+            if (detached) {
+                replyDiv.removeAttribute('id');
+                replyDiv.removeAttribute('data-reply-id');
+                replyDiv.querySelectorAll('.more-btn').forEach(n => n.remove());
+                return replyDiv;
+            }
             container.appendChild(replyDiv);
         }
+        // 未読み込みレスの引用プレビューから使う
+        window.__renderDetachedReply = function (reply) { return appendReply(reply, { detached: true }); };
 
         // 過去レスの追加読み込み（300件ずつ）
         const loadOlderBtn = document.getElementById('load-older-btn');
@@ -1597,26 +1649,45 @@
             const openBtn = document.getElementById('search-btn');
             if (!openBtn || !container) return;
             let panel = null, input = null, list = null, statusEl = null, moreBtn = null;
-            let timer = null, seq = 0, nextBefore = null;
+            let timer = null, seq = 0, nextCursor = null;
 
-            function highlight(target, text, q) {
-                const lower = text.toLowerCase(), lq = q.toLowerCase();
-                let i = 0, pos;
-                while (lq && (pos = lower.indexOf(lq, i)) !== -1) {
-                    if (pos > i) target.appendChild(document.createTextNode(text.slice(i, pos)));
-                    const m = document.createElement('mark');
-                    m.textContent = text.slice(pos, pos + q.length);
-                    target.appendChild(m);
-                    i = pos + q.length;
+            function highlight(target, text, terms) {
+                const words = (terms || []).filter(Boolean);
+                if (!words.length) { target.appendChild(document.createTextNode(text)); return; }
+                const re = new RegExp(words.map(t => t.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&')).join('|'), 'gi');
+                let i = 0, m;
+                while ((m = re.exec(text)) !== null) {
+                    if (!m[0]) { re.lastIndex++; continue; }
+                    if (m.index > i) target.appendChild(document.createTextNode(text.slice(i, m.index)));
+                    const mk = document.createElement('mark');
+                    mk.textContent = m[0];
+                    target.appendChild(mk);
+                    i = m.index + m[0].length;
                 }
                 if (i < text.length) target.appendChild(document.createTextNode(text.slice(i)));
             }
 
-            async function jumpToReply(replyId) {
+            // 画面に読み込み済みの一番古いレス番号から、何件ぶん遡れば届くか。大きすぎるときは移動しない(DOM肥大・大量リクエスト対策)
+            const MAX_JUMP_GAP = 900;     // 300件×3回まで
+            function jumpGap(postNum) {
+                const first = container.querySelector('.post-item');
+                const oldest = first ? parseInt(String(first.id || '').replace('post-', ''), 10) : NaN;
+                const n = Number(postNum);
+                if (!oldest || !n) return 0;
+                return Math.max(0, oldest - n);
+            }
+            window.__canJumpTo = (postNum) => jumpGap(postNum) <= MAX_JUMP_GAP;
+
+            async function jumpToReply(replyId, postNum) {
                 const find = () => container.querySelector(`[data-reply-id="${replyId}"]`);
+                if (!find() && postNum && jumpGap(postNum) > MAX_JUMP_GAP) {
+                    // 離れすぎ: 一覧へは読み込まず、そのレスだけをシートで見せる
+                    if (window.openMissingPost) window.openMissingPost(postNum);
+                    return;
+                }
                 let guard = 0;
                 // まだ読み込んでいない過去レスなら、そのレスが出るまで「もっと見る」を繰り返す
-                while (!find() && document.getElementById('load-older-btn') && guard++ < 40) {
+                while (!find() && document.getElementById('load-older-btn') && guard++ < 4) {
                     const wrap = document.getElementById('load-older-wrap');
                     const beforeOldest = wrap ? wrap.getAttribute('data-oldest-loaded-id') : null;
                     document.getElementById('load-older-btn').click();
@@ -1630,46 +1701,110 @@
                 target.scrollIntoView({ behavior: 'smooth', block: 'center' });
                 flashPost(target);
             }
+            window.__jumpToReply = jumpToReply;   // 引用シートの「このレスへ移動」からも使う
 
-            function closePanel() { if (panel) panel.hidden = true; }
+            function closePanel() { seq++; setProgress(false); if (panel) panel.hidden = true; }   // 閉じたら、続きの検索も止める
+
+            // ---- 詳細検索の入力欄 ----
+            let advWrap = null, advBtn = null;
+            let fAuthor = null, fUid = null, fFrom = null, fTo = null, fQuoted = null, fImage = null, fOrder = null;
+
+            function mkField(label, el) {
+                const w = document.createElement('label');
+                w.className = 'sp-field';
+                const s = document.createElement('span');
+                s.textContent = label;
+                w.append(s, el);
+                return w;
+            }
+            function mkInput(type, placeholder) {
+                const el = document.createElement('input');
+                el.type = type;
+                if (placeholder) el.placeholder = placeholder;
+                el.autocomplete = 'off';
+                return el;
+            }
+
+            let progEl = null;
+            const fmtNum = (n) => Number(n || 0).toLocaleString('ja-JP');
+            function setProgress(busy, scanned, total) {
+                if (!progEl) return;
+                progEl.classList.toggle('on', !!busy);
+                const bar = progEl.firstChild;
+                if (busy && total) { progEl.classList.remove('indet'); bar.style.width = Math.min(100, Math.round(scanned / total * 100)) + '%'; }
+                else if (busy) { progEl.classList.add('indet'); bar.style.width = ''; }
+            }
+
+            function collect() {
+                return {
+                    q: input.value.trim(),
+                    author: fAuthor ? fAuthor.value.trim() : '',
+                    uid: fUid ? fUid.value.trim() : '',
+                    date_from: fFrom ? fFrom.value : '',
+                    date_to: fTo ? fTo.value : '',
+                    quoted: fQuoted ? fQuoted.value.trim() : '',
+                    has_image: (fImage && fImage.checked) ? '1' : '',
+                    order: (fOrder && fOrder.value) || 'desc'
+                };
+            }
+            function buildQuery(f, cursor) {
+                const p = new URLSearchParams();
+                Object.keys(f).forEach(k => { if (f[k]) p.set(k, f[k]); });
+                if (cursor) p.set(f.order === 'asc' ? 'after_num' : 'before_num', cursor);
+                return p.toString();
+            }
+            function hasCondition(f) {
+                return !!(f.q || f.author || f.uid || f.date_from || f.date_to || f.quoted || f.has_image);
+            }
 
             async function run(more) {
-                const q = input.value.trim();
-                if (!more) { nextBefore = null; list.textContent = ''; moreBtn.hidden = true; }
-                if (!q) { statusEl.textContent = ''; seq++; return; }
+                const f = collect();
+                if (!more) { nextCursor = null; list.textContent = ''; moreBtn.hidden = true; }
+                if (!hasCondition(f)) { statusEl.textContent = ''; seq++; setProgress(false); return; }
                 const my = ++seq;
                 statusEl.textContent = '検索中…';
+                setProgress(true);
                 try {
-                    let url = `/thread/${threadId}/search_replies?q=${encodeURIComponent(q)}`;
-                    if (more && nextBefore) url += `&before_id=${encodeURIComponent(nextBefore)}`;
+                    const url = `/thread/${threadId}/search_replies?` + buildQuery(f, more ? nextCursor : null);
                     const res = await fetch(url, { cache: 'no-store' });
                     if (my !== seq) return;
                     if (res.status === 429) { setTimeout(() => { if (my === seq) run(more); }, 600); return; }
                     const data = await res.json().catch(() => ({}));
-                    if (!res.ok || !data.success) { statusEl.textContent = data.error || '検索に失敗しました。'; return; }
+                    if (!res.ok || !data.success) { statusEl.textContent = data.error || '検索に失敗しました。'; setProgress(false); return; }
+                    const terms = data.terms || [];
                     for (const r of (data.results || [])) {
                         const item = document.createElement('button');
                         item.type = 'button';
                         item.className = 'sp-item';
                         const meta = document.createElement('div');
                         meta.className = 'sp-meta';
-                        meta.textContent = `#${r.post_num}  ${r.author || ''}  ${r.date || ''}`;
+                        meta.textContent = `#${r.post_num}  ${r.author || ''}  ${r.date || ''}` + (r.has_image ? '  [画像]' : '');
                         const body = document.createElement('div');
                         body.className = 'sp-body';
-                        highlight(body, r.text || '', q);
+                        highlight(body, r.text || '', terms);
                         item.append(meta, body);
                         item.addEventListener('click', () => {
                             if (window.innerWidth < 700) closePanel();   // 狭い画面では結果を閉じて、レスを見せる
-                            jumpToReply(r.id);
+                            jumpToReply(r.id, r.post_num);
                         });
                         list.appendChild(item);
                     }
-                    nextBefore = data.next_before_id || null;
+                    nextCursor = data.next_cursor || null;
                     moreBtn.hidden = !data.has_more;
                     const n = list.children.length;
-                    statusEl.textContent = n ? `${n}件${data.has_more ? '以上' : ''}` : '見つかりませんでした。';
+                    const prog = data.total ? `${fmtNum(data.scanned)} / ${fmtNum(data.total)} レスを検索済み` : '';
+                    // この回に1件も無かったが続きがあるときは、自動で続きを調べる(進み具合を見せる)
+                    if (!(data.results || []).length && data.has_more && nextCursor) {
+                        setProgress(true, data.scanned, data.total);
+                        statusEl.textContent = (n ? `${n}件見つかりました ・ ` : '検索中… ') + prog;
+                        setTimeout(() => { if (my === seq) run(true); }, 450);
+                        return;
+                    }
+                    setProgress(false);
+                    if (!n) statusEl.textContent = '見つかりませんでした。';
+                    else statusEl.textContent = `${n}件${data.has_more ? '以上' : ''}` + (data.has_more && prog ? `（${prog}）` : '');
                 } catch (err) {
-                    if (my === seq) statusEl.textContent = '検索に失敗しました。';
+                    if (my === seq) { statusEl.textContent = '検索に失敗しました。'; setProgress(false); }
                 }
             }
 
@@ -1684,12 +1819,55 @@
                 input.placeholder = 'このスレ内を検索（本文・名前）';
                 input.maxLength = 100;
                 input.autocomplete = 'off';
+                advBtn = document.createElement('button');
+                advBtn.type = 'button';
+                advBtn.className = 'sp-adv-toggle';
+                advBtn.title = '詳細検索';
+                advBtn.setAttribute('aria-label', '詳細検索');
+                advBtn.setAttribute('aria-expanded', 'false');
+                advBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2" fill="var(--bg-color)"/><circle cx="15" cy="12" r="2" fill="var(--bg-color)"/><circle cx="8" cy="18" r="2" fill="var(--bg-color)"/></svg>';
                 const close = document.createElement('button');
                 close.type = 'button';
                 close.className = 'sp-close';
                 close.textContent = '×';
                 close.setAttribute('aria-label', '閉じる');
-                bar.append(input, close);
+                bar.append(input, advBtn, close);
+
+                advWrap = document.createElement('div');
+                advWrap.className = 'sp-adv';
+                advWrap.hidden = true;
+                fAuthor = mkInput('text', '名前に含まれる文字');
+                fAuthor.maxLength = 50;
+                fUid = mkInput('text', '例: a1B2c3D4');
+                fUid.maxLength = 40;
+                fFrom = mkInput('date');
+                fTo = mkInput('date');
+                fQuoted = mkInput('number', '例: 123');
+                fQuoted.min = '1';
+                fQuoted.inputMode = 'numeric';
+                fImage = mkInput('checkbox');
+                fOrder = document.createElement('select');
+                [['desc', '新しい順'], ['asc', '古い順']].forEach(([v, t]) => {
+                    const o = document.createElement('option');
+                    o.value = v; o.textContent = t;
+                    fOrder.appendChild(o);
+                });
+                const imgField = mkField('画像付きのレスだけ', fImage);
+                imgField.classList.add('sp-check');
+                const hint = document.createElement('div');
+                hint.className = 'sp-hint';
+                hint.textContent = 'キーワード: 空白で区切るとすべてを含む(AND)、"…" で語句そのまま、-語 でその語を除外。日付は日本時間。';
+                const clear = document.createElement('button');
+                clear.type = 'button';
+                clear.className = 'sp-clear';
+                clear.textContent = '条件をクリア';
+                advWrap.append(
+                    mkField('名前', fAuthor), mkField('ID', fUid),
+                    mkField('開始日', fFrom), mkField('終了日', fTo),
+                    mkField('引用先 (>>番号)', fQuoted), mkField('並び順', fOrder),
+                    imgField, hint, clear
+                );
+
                 statusEl = document.createElement('div');
                 statusEl.className = 'sp-status';
                 list = document.createElement('div');
@@ -1699,12 +1877,28 @@
                 moreBtn.className = 'sp-more';
                 moreBtn.textContent = 'さらに表示';
                 moreBtn.hidden = true;
-                panel.append(bar, statusEl, list, moreBtn);
+                progEl = document.createElement('div');
+                progEl.className = 'sp-progress';
+                progEl.appendChild(document.createElement('span'));
+                panel.append(bar, advWrap, statusEl, progEl, list, moreBtn);
                 document.body.appendChild(panel);
-                input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => run(false), 450); });
-                input.addEventListener('keydown', (e) => {
+
+                const schedule = () => { clearTimeout(timer); timer = setTimeout(() => run(false), 450); };
+                input.addEventListener('input', schedule);
+                [fAuthor, fUid, fQuoted].forEach(el => el.addEventListener('input', schedule));
+                [fFrom, fTo, fImage, fOrder].forEach(el => el.addEventListener('change', () => { clearTimeout(timer); run(false); }));
+                [input, fAuthor, fUid, fQuoted].forEach(el => el.addEventListener('keydown', (e) => {
                     if (e.key === 'Enter') { e.preventDefault(); clearTimeout(timer); run(false); }
                     else if (e.key === 'Escape') closePanel();
+                }));
+                advBtn.addEventListener('click', () => {
+                    advWrap.hidden = !advWrap.hidden;
+                    advBtn.setAttribute('aria-expanded', advWrap.hidden ? 'false' : 'true');
+                });
+                clear.addEventListener('click', () => {
+                    fAuthor.value = ''; fUid.value = ''; fFrom.value = ''; fTo.value = ''; fQuoted.value = '';
+                    fImage.checked = false; fOrder.value = 'desc';
+                    run(false);
                 });
                 close.addEventListener('click', closePanel);
                 moreBtn.addEventListener('click', () => run(true));
@@ -1846,8 +2040,12 @@
     function scrollToPost(num) {
         const target = document.getElementById(`post-${num}`);
         if (target) {
+            if (window.closeMissingPostSheet) window.closeMissingPostSheet();
             target.scrollIntoView({ behavior: 'smooth', block: 'center' });
             flashPost(target);
+        } else if (window.openMissingPost) {
+            // まだ読み込んでいないレス: そのレスだけ取得して見せる(必要なら「そこまで読み込んで移動」もできる)
+            window.openMissingPost(num);
         }
     }
 
@@ -2454,26 +2652,18 @@ window.MY_PUBLIC_ID = {{ ((current_member.public_id if current_member else '') o
 
     // ---- >>番号にマウスを乗せると、そのレスをその場で表示 ----
     var canHover = window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
-    var pop = null, showTimer = null;
+    var pop = null, showTimer = null, popToken = 0;
     function hidePop() {
+        popToken++;                       // 取得待ちのプレビューがあれば、届いても出さない
         clearTimeout(showTimer);
         if (pop) { pop.remove(); pop = null; }
     }
-    function showPop(a) {
-        var m = (a.textContent || '').match(/(\d+)/);
-        if (!m) return;
-        var src = document.getElementById('post-' + m[1]);
-        if (!src) return;
+    function placePop(node, a) {
         hidePop();
-        var clone = src.cloneNode(true);
-        clone.removeAttribute('id');
-        clone.removeAttribute('data-reply-id');
-        clone.querySelectorAll('[id]').forEach(function (n) { n.removeAttribute('id'); });
-        clone.querySelectorAll('.more-btn').forEach(function (n) { n.remove(); });
         pop = document.createElement('div');
         pop.className = 'anchor-pop';
         pop.setAttribute('role', 'tooltip');
-        pop.appendChild(clone);
+        pop.appendChild(node);
         document.body.appendChild(pop);
         var r = a.getBoundingClientRect(), pr = pop.getBoundingClientRect();
         var left = Math.max(8, Math.min(r.left, window.innerWidth - pr.width - 8));
@@ -2481,6 +2671,29 @@ window.MY_PUBLIC_ID = {{ ((current_member.public_id if current_member else '') o
         if (top + pr.height > window.innerHeight - 8) top = Math.max(8, r.top - pr.height - 6);
         pop.style.left = left + 'px';
         pop.style.top = top + 'px';
+    }
+    function showPop(a) {
+        var m = (a.textContent || '').match(/(\d+)/);
+        if (!m) return;
+        var src = document.getElementById('post-' + m[1]);
+        if (src) {
+            var clone = src.cloneNode(true);
+            clone.removeAttribute('id');
+            clone.removeAttribute('data-reply-id');
+            clone.querySelectorAll('[id]').forEach(function (n) { n.removeAttribute('id'); });
+            clone.querySelectorAll('.more-btn').forEach(function (n) { n.remove(); });
+            placePop(clone, a);
+            return;
+        }
+        // 画面に読み込んでいないレスは、その1件だけサーバーから取って表示する
+        hidePop();
+        var my = popToken;
+        if (!window.fetchReplyByNum) return;
+        window.fetchReplyByNum(m[1]).then(function (reply) {
+            if (my !== popToken || !reply || !window.__renderDetachedReply) return;
+            var el = window.__renderDetachedReply(reply);
+            if (el) placePop(el, a);
+        });
     }
     document.addEventListener('mouseover', function (e) {
         var t = e.target;
@@ -2498,6 +2711,118 @@ window.MY_PUBLIC_ID = {{ ((current_member.public_id if current_member else '') o
     document.addEventListener('mousedown', hidePop);
     document.addEventListener('scroll', hidePop, true);
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape') hidePop(); });
+})();
+</script>
+<script>
+(function () {
+    // 「>>N」で引用されたレスが画面に無いとき、その1件だけをサーバーから取る。
+    var threadId = {{ thread.id }};
+    var cache = new Map();      // 番号 -> レス(見つかったものだけ覚える)
+    var pending = new Map();    // 番号 -> 待っている resolve 関数の配列
+    var timer = null;
+
+    async function flush(tries) {
+        tries = tries || 0;
+        var nums = Array.from(pending.keys()).slice(0, 20);
+        if (!nums.length) return;
+        var batch = new Map();
+        nums.forEach(function (n) { batch.set(n, pending.get(n)); pending.delete(n); });
+        var map = null, retry = false;
+        try {
+            var res = await fetch('/thread/' + threadId + '/replies_by_num?nums=' + nums.join(','), { cache: 'no-store' });
+            if (res.status === 429 && tries < 4) {
+                retry = true;
+            } else {
+                var d = await res.json();
+                if (res.ok && d && d.success) {
+                    map = new Map();
+                    (d.replies || []).forEach(function (r) { map.set(Number(r.post_num), r); });
+                }
+            }
+        } catch (e) { /* 通信失敗: 見つからなかった扱いで返す(次回また試せる) */ }
+        if (retry) {
+            batch.forEach(function (fns, n) { pending.set(n, (pending.get(n) || []).concat(fns)); });
+            setTimeout(function () { flush(tries + 1); }, 400);
+            return;
+        }
+        batch.forEach(function (fns, n) {
+            var r = map ? (map.get(n) || null) : null;
+            if (r) cache.set(n, r);
+            fns.forEach(function (f) { f(r); });
+        });
+        if (pending.size) setTimeout(function () { flush(0); }, 200);
+    }
+
+    window.fetchReplyByNum = function (num) {
+        num = Number(num);
+        if (!(num >= 1)) return Promise.resolve(null);
+        if (cache.has(num)) return Promise.resolve(cache.get(num));
+        return new Promise(function (resolve) {
+            var arr = pending.get(num) || [];
+            arr.push(resolve);
+            pending.set(num, arr);
+            clearTimeout(timer);
+            timer = setTimeout(function () { flush(0); }, 60);   // 同時に出た分は1回のリクエストにまとめる
+        });
+    };
+
+    var sheet = null;
+    function closeSheet() { if (sheet) { sheet.remove(); sheet = null; } }
+    window.closeMissingPostSheet = closeSheet;
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeSheet(); });
+
+    window.openMissingPost = function (num) {
+        closeSheet();
+        var mine = document.createElement('div');
+        sheet = mine;
+        mine.id = 'missing-post-sheet';
+        var card = document.createElement('div');
+        card.className = 'mp-card';
+        var head = document.createElement('div');
+        head.className = 'mp-head';
+        head.textContent = '>>' + num + '(まだ画面に読み込んでいないレス)';
+        var body = document.createElement('div');
+        body.className = 'mp-body';
+        body.textContent = '読み込み中…';
+        var actions = document.createElement('div');
+        actions.className = 'mp-actions';
+        var jump = document.createElement('button');
+        jump.type = 'button';
+        jump.className = 'mp-jump';
+        jump.textContent = 'このレスの位置へ移動';
+        jump.hidden = true;
+        var closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.textContent = '閉じる';
+        actions.append(jump, closeBtn);
+        card.append(head, body, actions);
+        mine.appendChild(card);
+        document.body.appendChild(mine);
+        mine.addEventListener('click', function (e) { if (e.target === mine) closeSheet(); });
+        closeBtn.addEventListener('click', closeSheet);
+
+        window.fetchReplyByNum(num).then(function (reply) {
+            if (sheet !== mine) return;
+            body.textContent = '';
+            if (!reply) { body.textContent = 'このレスは見つかりませんでした。'; return; }
+            var el = window.__renderDetachedReply && window.__renderDetachedReply(reply);
+            if (!el) { body.textContent = '表示できませんでした。'; return; }
+            body.appendChild(el);
+            // 過去レスがまだ残っているときだけ、「そこまで読み込んで移動」を出す
+            if (reply.id && window.__jumpToReply && document.getElementById('load-older-btn')) {
+                if (!window.__canJumpTo || window.__canJumpTo(reply.post_num)) {
+                    jump.hidden = false;
+                    jump.addEventListener('click', function () { closeSheet(); window.__jumpToReply(reply.id, reply.post_num); });
+                } else {
+                    var note = document.createElement('div');
+                    note.className = 'mp-head';
+                    note.style.marginTop = '8px';
+                    note.textContent = 'このレスは今の表示位置から離れているため、一覧への移動はできません。';
+                    body.appendChild(note);
+                }
+            }
+        });
+    };
 })();
 </script>
 <script>
