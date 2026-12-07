@@ -836,6 +836,31 @@
         @media (prefers-reduced-motion: reduce) {
             .post-item.jump-hl, .post-item.jump-hl::after { animation-duration: 0.01s; }
         }
+
+    /* ヘッダーの操作ボタン(スレ閲覧/リアルタイム・検索・DM・⋯)の高さ・枠・角の丸みをそろえる */
+    .header-area { --ctl-h: 28px; }
+    @media (max-width: 767px) { .header-area { --ctl-h: 34px; } }
+    .header-area .search-btn, .header-area .dm-link, .header-area .more-btn, .header-area .ctl-seg {
+        box-sizing: border-box; height: var(--ctl-h); min-width: var(--ctl-h);
+        border: 1px solid var(--border-color); border-radius: 8px;
+        background: transparent; color: var(--text-main);
+        display: inline-flex; align-items: center; justify-content: center;
+        padding: 0 8px; margin: 0; line-height: 1; font-size: 12px; text-decoration: none; cursor: pointer;
+        transition: background .15s, border-color .15s;
+    }
+    .header-area .search-btn:hover, .header-area .dm-link:hover, .header-area .more-btn:hover {
+        background: rgba(127,127,127,.15); border-color: var(--text-muted); color: var(--text-main); text-decoration: none;
+    }
+    .header-area .more-btn { font-size: 16px; padding: 0 10px; }
+    .header-area .search-btn svg, .header-area .dm-link svg { width: 17px; height: 17px; display: block; }
+    .header-area .ctl-seg { padding: 0; overflow: hidden; cursor: default; }
+    .header-area .ctl-seg-btn {
+        height: 100%; padding: 0 12px; border: none; border-radius: 0; background: transparent;
+        color: var(--text-main); font: inherit; font-size: 12px; font-weight: 500; line-height: 1; cursor: pointer; white-space: nowrap;
+    }
+    .header-area .ctl-seg-btn + .ctl-seg-btn { border-left: 1px solid var(--border-color); }
+    .header-area .ctl-seg-btn.active { background: var(--accent-color); color: #0f172a; font-weight: 700; }
+    html[data-theme="light"] .header-area .ctl-seg-btn.active { color: #fff; }
     </style>
 </head>
 <body>
@@ -855,9 +880,9 @@
                 <button type="button" id="online-toggle" class="online-toggle" aria-haspopup="true" aria-expanded="false">オンライン人数: <strong id="active-count">{{ active_count }}</strong>人</button>
             </div>
             <div style="display: flex; align-items: center; gap: 6px;">
-                <div id="mode-toggle" style="display: flex; border: 1px solid var(--border-color); border-radius: 6px; overflow: hidden; font-size: 11px;">
-                    <button type="button" id="mode-btn-view" class="mode-btn" style="border: none; padding: 4px 8px; cursor: pointer;">スレ閲覧</button>
-                    <button type="button" id="mode-btn-realtime" class="mode-btn" style="border: none; padding: 4px 8px; cursor: pointer;">リアルタイム</button>
+                <div id="mode-toggle" class="ctl-seg" role="group" aria-label="表示モード">
+                    <button type="button" id="mode-btn-view" class="mode-btn ctl-seg-btn">スレ閲覧</button>
+                    <button type="button" id="mode-btn-realtime" class="mode-btn ctl-seg-btn">リアルタイム</button>
                 </div>
                 <button type="button" id="search-btn" class="search-btn" aria-label="このスレ内を検索" title="このスレ内を検索"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></button>
                 {% if current_member %}
@@ -1262,32 +1287,21 @@
 
         function setMode(mode) {
             currentMode = mode;
-            if (mode === 'realtime') {
-                if (btnRealtime) {
-                    btnRealtime.style.background = '#0284c7';
-                    btnRealtime.style.color = '#ffffff';
-                    btnRealtime.style.fontWeight = 'bold';
-                }
-                if (btnView) {
-                    btnView.style.background = 'transparent';
-                    btnView.style.color = 'var(--text-main)';
-                    btnView.style.fontWeight = 'normal';
-                }
+            const isRealtime = (mode === 'realtime');
+            if (btnRealtime) {
+                btnRealtime.classList.toggle('active', isRealtime);
+                btnRealtime.setAttribute('aria-pressed', isRealtime ? 'true' : 'false');
+            }
+            if (btnView) {
+                btnView.classList.toggle('active', !isRealtime);
+                btnView.setAttribute('aria-pressed', isRealtime ? 'false' : 'true');
+            }
+            if (isRealtime) {
                 // 開いた直後も最下部から開始
                 scrollToBottom();
                 // 表示モード中に溜まった新着もまとめて取得して最下部へ
                 catchUpReplies();
             } else {
-                if (btnView) {
-                    btnView.style.background = '#0284c7';
-                    btnView.style.color = '#ffffff';
-                    btnView.style.fontWeight = 'bold';
-                }
-                if (btnRealtime) {
-                    btnRealtime.style.background = 'transparent';
-                    btnRealtime.style.color = 'var(--text-main)';
-                    btnRealtime.style.fontWeight = 'normal';
-                }
                 // 表示モードに入った時点の最新IDから監視を開始
                 lastCheckedReplyId = Math.max(lastCheckedReplyId, getDomMaxReplyId());
             }
