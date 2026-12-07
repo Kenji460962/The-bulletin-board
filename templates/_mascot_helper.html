@@ -93,23 +93,10 @@
             bottom: calc(var(--footer-h, 165px) + 5px);
         }
     }
-    /* PC: スマホと同じく、顔だけの丸っぽい四角のボタン。縦横比は実際のとくちゃんに合わせ、広告欄の中央に置く */
     @media (min-width: 768px) {
-        .mh-btn {
-            --mh-ratio: 1.534;   /* 実際のとくちゃんの横幅÷縦幅(しっぽ込みの全体 566:369) */
-            align-self: center;
-            width: calc(56px * var(--mh-ratio)); height: 56px; padding: 0; border-radius: 16px;
-            border: 2px solid #8fd8dc; background: #1c1e23;
-            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
-        }
-        .mh-face { width: 100%; height: 100%; background: transparent; box-shadow: none; }
-        .mh-face svg { width: 34px; height: 34px; }
-        .mh-btn-label {   /* 文字は画面から隠す(読み上げ・ホバー表示用には残す) */
-            position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
-            overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
-        }
-        .mh-btn:hover:not(:disabled) { background: #1c1e23; color: var(--accent-color); filter: brightness(1.3); }
-        .mh-btn:disabled { opacity: 1; }
+        .mh-btn { width: 100%; border-radius: 6px; font-size: 14.5px; padding: 11px 16px; }
+        .mh-btn .mh-face { width: 28px; height: 28px; }
+        .mh-btn .mh-face svg { width: 17px; height: 17px; }
     }
 
     .mh-panel { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 2px; }
