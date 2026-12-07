@@ -809,6 +809,10 @@
         .submit-btn:disabled { opacity: .55; cursor: default; box-shadow: none; }
         @media (max-width: 767px) {
             .submit-btn { padding: 6px 16px; }
+            /* スマホ: 親指で押しやすいよう、書き込むボタンと画像ボタンを大きめにする */
+            .reply-row .submit-btn { height: 48px; padding: 6px 22px; font-size: 14px; }
+            .attach-btn { width: 44px; height: 44px; }
+            .reply-ta { min-height: 44px; }
         }
 
         /* ============================================================
