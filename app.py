@@ -359,6 +359,7 @@ async def _startup_redis():
     await _ensure_login_bonus_schema()
     await _ensure_season_schema()
     await _ensure_perf_indexes()
+    await _ensure_reply_post_num()
 
     if REDIS_URL:
         try:
@@ -2269,7 +2270,7 @@ async def _shadow_post_response(request, thread_id, author_input, content, user_
 
     tasks = [
         execute_query("SELECT ip_address, user_id FROM threads WHERE id = ?", [thread_id]),
-        execute_query("SELECT COUNT(*) as cnt FROM replies WHERE thread_id = ?", [thread_id]),
+        execute_query("SELECT COALESCE(MAX(post_num), 0) as cnt FROM replies WHERE thread_id = ?", [thread_id]),
     ]
     if poster_public_id:
         tasks.append(get_member_icon_path(request))
@@ -4211,7 +4212,7 @@ async def _fetch_threads_with_stats(where_sql, where_params, order_sql, limit=No
     sql = f"""
         SELECT
             t.*,
-            (SELECT COUNT(*) FROM replies r WHERE r.thread_id = t.id) AS replies_count,
+            (SELECT COALESCE(MAX(r.post_num), 0) FROM replies r WHERE r.thread_id = t.id) AS replies_count,
             COALESCE(
                 (SELECT MAX(r2.date) FROM replies r2 WHERE r2.thread_id = t.id),
                 t.created_at
@@ -4234,7 +4235,7 @@ async def _fetch_threads_with_stats(where_sql, where_params, order_sql, limit=No
         sql = f"""
             SELECT
                 t.*,
-                (SELECT COUNT(*) FROM replies r WHERE r.thread_id = t.id) AS replies_count,
+                (SELECT COALESCE(MAX(r.post_num), 0) FROM replies r WHERE r.thread_id = t.id) AS replies_count,
                 u.username AS op_username,
                 u.icon_path AS op_icon_path
             FROM (
@@ -4309,7 +4310,7 @@ async def _load_thread_favorites(member_id):
         ),
         execute_query(
             "SELECT t.id, t.title, t.category, "
-            "       (SELECT COUNT(*) FROM replies r WHERE r.thread_id = t.id) AS replies_count "
+            "       (SELECT COALESCE(MAX(r.post_num), 0) FROM replies r WHERE r.thread_id = t.id) AS replies_count "
             "FROM thread_favorites f JOIN threads t ON t.id = f.thread_id "
             "WHERE f.user_id = ? "
             "ORDER BY COALESCE(f.last_opened_at, f.created_at) DESC, f.id DESC LIMIT ?",
@@ -4679,33 +4680,103 @@ async def create_thread(request: Request):
 # =========================
 SEARCH_LIMIT = 30
 SEARCH_MAX_LEN = 100
+SEARCH_MAX_TERMS = 6
+SEARCH_TERM_LEN = 50
 SEARCH_MIN_INTERVAL = 0.4
+SEARCH_SCAN_WINDOW = 20000      # 1回のリクエストで調べるレス数の上限(20万レスなら10回に分けて調べる)
 _SEARCH_LAST = {}
+
+# レスをクライアントへ返すとき、絶対に渡さない列(IP・端末識別子など)。
+_REPLY_PRIVATE_KEYS = ('ip_address', 'visitor_token', 'visitor_dev', 'device_hash', 'fp')
+
+
+def _like_pat(s):
+    """LIKE用のパターン。本文は html.escape 済みで保存されているので検索語も同じ形にする。
+    % _ は文字そのものとして扱う(エスケープ文字は '!')。"""
+    esc = html.escape(s).replace('!', '!!').replace('%', '!%').replace('_', '!_')
+    return f'%{esc}%'
+
+
+def _parse_search_terms(q):
+    """検索語を分解する。空白区切り=AND、"..." はフレーズ、先頭が - なら除外語。"""
+    include, exclude = [], []
+    for m in re.finditer(r'(-?)"([^"]+)"|(-?)(\S+)', q or ''):
+        neg = (m.group(1) or m.group(3)) == '-'
+        word = (m.group(2) or m.group(4) or '').strip()[:SEARCH_TERM_LEN]
+        if not word or word == '-':
+            continue
+        (exclude if neg else include).append(word)
+    return include[:SEARCH_MAX_TERMS], exclude[:SEARCH_MAX_TERMS]
+
+
+def _jst_day_to_utc(day_str, add_days=0):
+    """'YYYY-MM-DD'(日本時間の日付) → その日の0時(JST)をUTCにした 'YYYY-MM-DD HH:MM:SS'。不正ならNone。"""
+    try:
+        d = datetime.strptime((day_str or '').strip(), '%Y-%m-%d') + timedelta(days=add_days)
+        return (d - timedelta(hours=9)).strftime('%Y-%m-%d %H:%M:%S')
+    except Exception:
+        return None
 
 
 def _search_snippet(content, q, width=50):
     text = html.unescape(re.sub(r'<[^>]+>', ' ', str(content or '')))
     text = re.sub(r'\s+', ' ', text).strip()
-    pos = text.lower().find(q.lower())
+    pos = text.lower().find(q.lower()) if q else -1
     if pos < 0:
         return text[:width * 2] + ('…' if len(text) > width * 2 else '')
     start, end = max(0, pos - width), min(len(text), pos + len(q) + width)
     return ('…' if start > 0 else '') + text[start:end] + ('…' if end < len(text) else '')
 
 
+def _int_param(request, name):
+    try:
+        v = request.query_params.get(name)
+        return int(v) if v not in (None, '') else None
+    except (TypeError, ValueError):
+        return None
+
+
 @app.get('/thread/{thread_id}/search_replies')
 async def search_replies(request: Request, thread_id: int):
+    """スレ内検索(詳細検索対応)。
+    q        : キーワード。空白区切り=AND / "フレーズ" / -除外語   (本文・名前にマッチ)
+    author   : 名前(部分一致)
+    uid      : 表示ID(ID:xxxx の xxxx。完全一致)
+    date_from/date_to : 日本時間の日付 YYYY-MM-DD(両端含む)
+    has_image: 1 なら画像付きのみ
+    quoted   : N なら >>N を含むレスだけ
+    order    : desc(新しい順・既定) / asc(古い順)
+    before_num / after_num : 続きを調べるためのカーソル(レス番号)
+
+    レス数が多いスレ(最大20万)でも、1回のリクエストで調べるのは SEARCH_SCAN_WINDOW 件まで。
+    DBロックを長く握らず、続きは画面側が自動で順に頼む(進み具合は scanned / total で返す)。
+    """
     client_ip = get_client_ip(request)
     if await is_banned_request(request, client_ip):
         return json_resp({"success": False, "error": "Banned"}, 403)
 
     q = (request.query_params.get('q') or '').strip()[:SEARCH_MAX_LEN]
-    if not q:
-        return {"success": True, "results": [], "has_more": False, "next_before_id": None}
-    try:
-        before_id = int(request.query_params.get('before_id')) if request.query_params.get('before_id') else None
-    except (TypeError, ValueError):
-        before_id = None
+    author = (request.query_params.get('author') or '').strip()[:SEARCH_TERM_LEN]
+    uid = (request.query_params.get('uid') or '').strip()
+    if uid.lower().startswith('id:'):
+        uid = uid[3:].strip()
+    uid = uid[:40]
+    date_from = _jst_day_to_utc(request.query_params.get('date_from'))
+    date_to_excl = _jst_day_to_utc(request.query_params.get('date_to'), add_days=1)
+    has_image = request.query_params.get('has_image') in ('1', 'true', 'on')
+    quoted = _int_param(request, 'quoted')
+    if quoted is not None and not (1 <= quoted <= 1000000):
+        quoted = None
+    asc = request.query_params.get('order') == 'asc'
+    before_num = _int_param(request, 'before_num')
+    after_num = _int_param(request, 'after_num')
+
+    inc, exc = _parse_search_terms(q)
+    has_filter = bool(inc or exc or author or uid or date_from or date_to_excl or has_image or quoted)
+    empty = {"success": True, "results": [], "terms": [], "has_more": False, "next_cursor": None,
+             "scanned": 0, "total": 0}
+    if not has_filter:
+        return empty
 
     # 連打対策。共有IP(プロキシ・携帯回線)の人を巻き込まないよう、cookieがあればcookie単位で数える
     tok = request.cookies.get('user_bbs_token')
@@ -4717,34 +4788,169 @@ async def search_replies(request: Request, thread_id: int):
         _SEARCH_LAST.clear()
     _SEARCH_LAST[rl_key] = now
 
-    # LIKE の特殊文字(% _)はそのままの文字として検索する(エスケープ文字は '!')
-    esc = html.escape(q).replace('!', '!!').replace('%', '!%').replace('_', '!_')
-    pat = f'%{esc}%'
     try:
-        rows = await execute_query(
-            "SELECT r.id, r.author, r.content, r.date, "
-            "(SELECT COUNT(*) FROM replies x WHERE x.thread_id = r.thread_id AND x.id <= r.id) AS post_num "
-            "FROM replies r "
-            "WHERE r.thread_id = ? AND (? IS NULL OR r.id < ?) "
-            "AND (r.content LIKE ? ESCAPE '!' OR r.author LIKE ? ESCAPE '!') "
-            "AND r.content != ? "
-            "ORDER BY r.id DESC LIMIT ?",
-            [thread_id, before_id, before_id, pat, pat, _HOT_RETRACTED, SEARCH_LIMIT + 1]) or []
+        tot = await execute_query("SELECT MAX(post_num) AS m FROM replies WHERE thread_id = ?", [thread_id])
+    except Exception as e:
+        print(f"スレ内検索エラー: {e}")
+        return json_resp({"success": False, "error": "検索に失敗しました。"}, 500)
+    total = int((tot[0]['m'] if tot else 0) or 0)
+    if total <= 0:
+        return empty
+
+    # 今回調べるレス番号の範囲 [lo, hi]
+    if asc:
+        lo = (after_num or 0) + 1
+        hi = min(total, lo + SEARCH_SCAN_WINDOW - 1)
+        if lo > total:
+            return {**empty, "terms": inc, "scanned": total, "total": total}
+    else:
+        hi = min(total, (before_num - 1) if before_num else total)
+        lo = max(1, hi - SEARCH_SCAN_WINDOW + 1)
+        if hi < 1:
+            return {**empty, "terms": inc, "scanned": total, "total": total}
+
+    where = ["r.thread_id = ?", "r.post_num BETWEEN ? AND ?", "r.content != ?"]
+    params = [thread_id, lo, hi, _HOT_RETRACTED]
+    for w in inc:   # 各語は本文か名前のどちらかに含まれていればよい(語同士はAND)
+        where.append("(r.content LIKE ? ESCAPE '!' OR r.author LIKE ? ESCAPE '!')")
+        p = _like_pat(w)
+        params += [p, p]
+    for w in exc:
+        where.append("COALESCE(r.content, '') NOT LIKE ? ESCAPE '!'")
+        params.append(_like_pat(w))
+    if author:
+        where.append("r.author LIKE ? ESCAPE '!'")
+        params.append(_like_pat(author))
+    if uid:
+        where.append("r.user_id = ?")
+        params.append(uid)
+    if date_from:
+        where.append("datetime(r.date) >= datetime(?)")
+        params.append(date_from)
+    if date_to_excl:
+        where.append("datetime(r.date) < datetime(?)")
+        params.append(date_to_excl)
+    if has_image:
+        where.append("(r.image_url IS NOT NULL AND r.image_url != '')")
+    quote_re = None
+    if quoted:
+        where.append("r.content LIKE ?")
+        params.append(f'%&gt;&gt;{quoted}%')          # >>5 が >>50 にも当たるので、あとで正規表現で絞る
+        quote_re = re.compile(r'(?:&gt;&gt;|>>)' + str(quoted) + r'(?!\d)')
+
+    sql = ("SELECT r.id, r.author, r.content, r.date, r.image_url, r.post_num "
+           "FROM replies r WHERE " + " AND ".join(where) +
+           f" ORDER BY r.post_num {'ASC' if asc else 'DESC'} LIMIT ?")
+    params.append(SEARCH_LIMIT + 1)
+    try:
+        rows = await execute_query(sql, params) or []
     except Exception as e:
         print(f"スレ内検索エラー: {e}")
         return json_resp({"success": False, "error": "検索に失敗しました。"}, 500)
 
-    has_more = len(rows) > SEARCH_LIMIT
-    rows = rows[:SEARCH_LIMIT]
+    if len(rows) > SEARCH_LIMIT:
+        # 件数が上限に達した: 最後に返す件の次から続きを調べる
+        rows = rows[:SEARCH_LIMIT]
+        edge = rows[-1]['post_num']
+        has_more, cursor = True, edge
+    else:
+        # この範囲は最後まで調べた
+        edge = hi if asc else lo
+        has_more = (hi < total) if asc else (lo > 1)
+        cursor = edge if has_more else None
+    scanned = edge if asc else (total - edge + 1)
+
+    if quote_re:
+        rows = [r for r in rows if quote_re.search(str(r.get('content') or ''))]
+    first_term = inc[0] if inc else ''
     results = [{
         'id': r['id'],
         'post_num': r['post_num'],
         'author': html.unescape(r.get('author') or ''),
         'date': _to_jst_string(r.get('date')),
-        'text': _search_snippet(r.get('content'), q),
+        'text': _search_snippet(r.get('content'), first_term),
+        'has_image': bool(r.get('image_url')),
     } for r in rows]
-    return {"success": True, "results": results, "has_more": has_more,
-            "next_before_id": rows[-1]['id'] if rows and has_more else None}
+    return {"success": True, "results": results, "terms": inc, "has_more": has_more,
+            "next_cursor": cursor, "scanned": scanned, "total": total}
+
+
+def _reply_row_to_client(r, post_num, op_user_id):
+    """レス1行を、画面に渡す形(リンク化済み本文・JST日時・is_op付き)にする。内部用の列は落とす。"""
+    d = dict(r)
+    for k in _REPLY_PRIVATE_KEYS:
+        d.pop(k, None)
+    if d.get('date'):
+        try:
+            dt_utc = datetime.fromisoformat(str(d['date']).replace('Z', '+00:00'))
+            d['date'] = (dt_utc + timedelta(hours=9)).strftime('%Y-%m-%d %H:%M:%S')
+        except Exception:
+            pass
+    if d.get('content'):
+        try:
+            c = str(d['content'])
+            c = re.sub(r'(https?://[^\s<>]+)', r'<a href="\1" target="_blank" style="color: #38bdf8; text-decoration: underline;">\1</a>', c)
+            c = re.sub(r'&gt;&gt;(\d+)|>>(\d+)', r'<a href="#post-\1\2" class="post-anchor" onclick="scrollToPost(\1\2); return false;">&gt;&gt;\1\2</a>', c)
+            d['content'] = c
+        except Exception:
+            pass
+    d['is_op'] = bool(op_user_id) and d.get('user_id') == op_user_id
+    d['post_num'] = post_num
+    return d
+
+
+# 「>>N」で引用されたのに画面へ読み込んでいないレスを、番号を指定してピンポイントで取る。
+#   /thread/{id}/replies_by_num?nums=12,45,300   (1回に最大 BYNUM_MAX 件)
+BYNUM_MAX = 20
+BYNUM_MIN_INTERVAL = 0.15
+_BYNUM_LAST = {}
+
+
+@app.get('/thread/{thread_id}/replies_by_num')
+async def replies_by_num(request: Request, thread_id: int):
+    client_ip = get_client_ip(request)
+    if await is_banned_request(request, client_ip):
+        return json_resp({"success": False, "error": "Banned"}, 403)
+
+    nums = []
+    for part in (request.query_params.get('nums') or '').split(',')[:BYNUM_MAX * 2]:
+        part = part.strip()
+        if part.isdigit() and 1 <= int(part) <= 1000000 and int(part) not in nums:
+            nums.append(int(part))
+    nums = nums[:BYNUM_MAX]
+    if not nums:
+        return {"success": True, "replies": [], "missing": []}
+
+    tok = request.cookies.get('user_bbs_token')
+    rl_key = tok if _valid_token(tok) else client_ip
+    now = time.time()
+    if now - _BYNUM_LAST.get(rl_key, 0) < BYNUM_MIN_INTERVAL:
+        return json_resp({"success": False, "error": "リクエストが速すぎます。"}, 429)
+    if len(_BYNUM_LAST) > 5000:
+        _BYNUM_LAST.clear()
+    _BYNUM_LAST[rl_key] = now
+
+    ph = ','.join('?' * len(nums))
+    try:
+        rows_res, thread_res = await asyncio.gather(
+            execute_query(
+                "SELECT r.*, u.icon_path AS icon_path FROM replies r "
+                "LEFT JOIN users u ON u.public_id = r.poster_public_id "
+                f"WHERE r.thread_id = ? AND r.post_num IN ({ph}) ORDER BY r.post_num",
+                [thread_id] + nums),
+            execute_query("SELECT ip_address, user_id FROM threads WHERE id = ?", [thread_id]),
+        )
+        rows = [dict(r) for r in (rows_res or [])]
+        await _attach_reply_fonts(rows)
+        op_user_id = resolve_op_user_id(thread_res[0]) if thread_res else None
+        out = []
+        for r in rows:
+            out.append(_reply_row_to_client(r, r.get('post_num'), op_user_id))
+        got = {r['post_num'] for r in out}
+        return {"success": True, "replies": out, "missing": [n for n in nums if n not in got]}
+    except Exception as e:
+        print(f"番号指定レス取得エラー: {e}")
+        return json_resp({"success": False, "error": "データベースエラー", "replies": [], "missing": []}, 500)
 
 
 @app.get('/thread/{thread_id}/get_older_replies')
@@ -4764,8 +4970,7 @@ async def get_older_replies(request: Request, thread_id: int):
     try:
         LOAD_LIMIT = 300
         # 件数カウント・過去レス本体・スレ情報(スレ主判定用)は互いに依存しないので並列に投げる
-        count_res, older_res, thread_res = await asyncio.gather(
-            execute_query("SELECT COUNT(*) as cnt FROM replies WHERE thread_id = ? AND id < ?", [thread_id, before_id]),
+        older_res, thread_res = await asyncio.gather(
             execute_query(
                 """SELECT r.*, u.icon_path AS icon_path
                    FROM replies r
@@ -4776,15 +4981,22 @@ async def get_older_replies(request: Request, thread_id: int):
             ),
             execute_query("SELECT ip_address, user_id FROM threads WHERE id = ?", [thread_id]),
         )
-        count_before = count_res[0]['cnt'] if count_res else 0
         older_replies = list(reversed(older_res)) if older_res else []
         await _attach_reply_fonts(older_replies)
-        start_num = count_before - len(older_replies) + 1
+        if all(r.get('post_num') is not None for r in older_replies):
+            start_num = None          # 保存済みの番号をそのまま使う(数え直さない)
+            count_before = (older_replies[0]['post_num'] - 1 + len(older_replies)) if older_replies else 0
+        else:                         # 未採番の行が残っているときだけ、従来どおり数える
+            cres = await execute_query("SELECT COUNT(*) as cnt FROM replies WHERE thread_id = ? AND id < ?", [thread_id, before_id])
+            count_before = cres[0]['cnt'] if cres else 0
+            start_num = count_before - len(older_replies) + 1
         op_user_id = resolve_op_user_id(thread_res[0]) if thread_res else None
 
         formatted_replies = []
         for i, r in enumerate(older_replies):
             reply_dict = dict(r)
+            for _k in _REPLY_PRIVATE_KEYS:
+                reply_dict.pop(_k, None)
             if reply_dict.get('date'):
                 try:
                     raw_date = str(reply_dict['date']).replace('Z', '+00:00')
@@ -4802,10 +5014,12 @@ async def get_older_replies(request: Request, thread_id: int):
                 except Exception:
                     pass
             reply_dict['is_op'] = bool(op_user_id) and reply_dict.get('user_id') == op_user_id
-            reply_dict['post_num'] = start_num + i
+            if start_num is not None:
+                reply_dict['post_num'] = start_num + i
             formatted_replies.append(reply_dict)
 
-        return {"success": True, "replies": formatted_replies, "has_more": count_before > len(older_replies)}
+        has_more = (older_replies[0]['post_num'] > 1) if (older_replies and start_num is None) else (count_before > len(older_replies))
+        return {"success": True, "replies": formatted_replies, "has_more": has_more}
     except Exception as e:
         print(f"過去レス取得エラー: {e}")
         return json_resp({"success": False, "error": "データベースエラー", "replies": [], "has_more": False}, 500)
@@ -4949,9 +5163,9 @@ async def thread_hot_topics(request: Request, thread_id: int):
                 "WHERE thread_id = ? ORDER BY id DESC LIMIT ?",
                 [thread_id, _HOT_WINDOW]
             ),
-            execute_query("SELECT COUNT(*) as cnt FROM replies WHERE thread_id = ?", [thread_id]),
+            execute_query("SELECT MAX(post_num) as cnt FROM replies WHERE thread_id = ?", [thread_id]),
         )
-        total = count_res[0]['cnt'] if count_res else len(rows)
+        total = count_res[0]['cnt'] if (count_res and count_res[0]['cnt'] is not None) else len(rows)
         result = _analyze_hot_topics([dict(r) for r in rows], total)
 
         if len(_HOT_CACHE) >= _HOT_CACHE_MAX:
@@ -4991,13 +5205,17 @@ async def get_new_replies(request: Request, thread_id: int):
         thread_res = await execute_query("SELECT ip_address, user_id FROM threads WHERE id = ?", [thread_id])
         op_user_id = resolve_op_user_id(thread_res[0]) if thread_res else None
 
-        total_count_res = await execute_query("SELECT COUNT(*) as cnt FROM replies WHERE thread_id = ?", [thread_id])
-        total_reply_count = total_count_res[0]['cnt'] if total_count_res else 0
-        start_num = total_reply_count - len(replies) + 1
+        start_num = None
+        if replies and any(r.get('post_num') is None for r in replies):     # 未採番の行があるときだけ数える
+            total_count_res = await execute_query("SELECT COUNT(*) as cnt FROM replies WHERE thread_id = ?", [thread_id])
+            total_reply_count = total_count_res[0]['cnt'] if total_count_res else 0
+            start_num = total_reply_count - len(replies) + 1
 
         formatted_replies = []
         for idx, r in enumerate(replies):
             reply_dict = dict(r)
+            for _k in _REPLY_PRIVATE_KEYS:
+                reply_dict.pop(_k, None)
             if reply_dict.get('date'):
                 try:
                     raw_date = str(reply_dict['date']).replace('Z', '+00:00')
@@ -5027,7 +5245,8 @@ async def get_new_replies(request: Request, thread_id: int):
                     pass
 
             reply_dict['is_op'] = bool(op_user_id) and reply_dict.get('user_id') == op_user_id
-            reply_dict['post_num'] = start_num + idx
+            if start_num is not None:
+                reply_dict['post_num'] = start_num + idx
             formatted_replies.append(reply_dict)
 
         return {"success": True, "replies": formatted_replies}
@@ -5166,10 +5385,11 @@ async def thread_view(request: Request, thread_id: int):
 
             try:
                 await execute_query(
-                    """INSERT INTO replies (thread_id, author, content, user_id, is_admin, role, image_url, ip_address, poster_public_id, visitor_token, visitor_dev, device_hash, fp) 
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    """INSERT INTO replies (thread_id, author, content, user_id, is_admin, role, image_url, ip_address, poster_public_id, visitor_token, visitor_dev, device_hash, fp, post_num) 
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(post_num), 0) + 1 FROM replies WHERE thread_id = ?))""",
                     [thread_id, author_input, content, user_id, 1 if is_admin else 0, role_to_save, image_url, client_ip, poster_public_id,
-                     request.cookies.get('user_bbs_token'), request.cookies.get(BAN_DEV_COOKIE), get_device_hash(request.headers), get_fp(request.cookies)]
+                     request.cookies.get('user_bbs_token'), request.cookies.get(BAN_DEV_COOKIE), get_device_hash(request.headers), get_fp(request.cookies),
+                     thread_id]
                 )
                 LAST_REPLY_SIGNATURES[reply_signature] = signature_now
                 if len(LAST_REPLY_SIGNATURES) > 20000:      # 二重送信の判定は数秒で足りる。上限を超えたら古いものから捨てる
@@ -5202,7 +5422,7 @@ async def thread_view(request: Request, thread_id: int):
 
                     gather_tasks = [
                         execute_query("SELECT ip_address, user_id FROM threads WHERE id = ?", [thread_id]),
-                        execute_query("SELECT COUNT(*) as cnt FROM replies WHERE thread_id = ?", [thread_id]),
+                        execute_query("SELECT MAX(post_num) as cnt FROM replies WHERE thread_id = ?", [thread_id]),
                     ]
                     if poster_public_id:
                         gather_tasks.append(get_member_icon_path(request))
@@ -5229,7 +5449,9 @@ async def thread_view(request: Request, thread_id: int):
                             await _award_thread_reply_points(thread_id, op_user_id, new_reply['id'])
 
                     total_count_res = gather_results[1]
-                    if not isinstance(total_count_res, Exception) and total_count_res:
+                    # 自分のレス行に保存された番号があればそれを使う(無いときだけ、最大番号で補う)
+                    if (new_reply.get('post_num') is None and not isinstance(total_count_res, Exception)
+                            and total_count_res and total_count_res[0]['cnt'] is not None):
                         new_reply['post_num'] = total_count_res[0]['cnt']
 
                     # アバターURL: 投稿者が会員ならセッションキャッシュから取得(DB再問い合わせ不要)。
@@ -5274,16 +5496,19 @@ async def thread_view(request: Request, thread_id: int):
 
         # 取得上限(300件)に届かなかったなら、そのスレの全レスを取得できているので件数 = 取得行数。
         # この場合は重い COUNT(*) を省く(上限に届いた/0件のときだけ従来どおり数える)。
-        if replies_res and len(replies_res) < RECENT_REPLIES_LIMIT:
-            count_res = [{'cnt': len(replies_res)}]
-        else:
-            count_res = await execute_query("SELECT COUNT(*) as cnt FROM replies WHERE thread_id = ?", [thread_id])
-
-        total_reply_count = count_res[0]['cnt'] if count_res else 0
         loaded_replies = list(reversed(replies_res)) if replies_res else []
-        start_num = total_reply_count - len(loaded_replies) + 1
-        for i, r in enumerate(loaded_replies):
-            r['post_num'] = start_num + i
+        if loaded_replies and all(r.get('post_num') is not None for r in loaded_replies):
+            # 保存済みの通し番号を使う。一番新しいレスの番号 = 総数(数え直さないので、20万レスでも軽い)
+            total_reply_count = loaded_replies[-1]['post_num']
+        else:
+            if replies_res and len(replies_res) < RECENT_REPLIES_LIMIT:
+                count_res = [{'cnt': len(replies_res)}]
+            else:
+                count_res = await execute_query("SELECT COUNT(*) as cnt FROM replies WHERE thread_id = ?", [thread_id])
+            total_reply_count = count_res[0]['cnt'] if count_res else 0
+            start_num = total_reply_count - len(loaded_replies) + 1
+            for i, r in enumerate(loaded_replies):
+                r['post_num'] = start_num + i
 
         thread['replies'] = loaded_replies
         thread['total_reply_count'] = total_reply_count
@@ -7755,6 +7980,72 @@ async def _ensure_group_schema():
             print(f"グループチャットのスキーマ作成エラー: {e}")
 
 
+# =========================
+# replies.post_num: スレ内の通し番号(>>N の N)。
+#   以前は表示のたびに COUNT(*) で数えていたため、レスが多いスレ(最大20万)では
+#   スレ表示・「もっと見る」・検索・新着取得のたびに最大20万行を読み、DBロック(_db_lock)を長く握っていた。
+#   投稿時に1度だけ採番して列に保存し、読むときは数えない。
+#   ・個別のレス削除は無い(内容の書き換えのみ)ので、番号は「id順の何番目か」と常に一致する
+#   ・起動時に未採番分を小分けで埋める(途中で止まっても、次の起動で続きから)
+#   ・INSERT 側でも採番するが、それを書いていない投稿経路があってもトリガーで必ず採番される
+# =========================
+REPLY_POSTNUM_CHUNK = 5000
+
+
+async def _ensure_reply_post_num():
+    try:
+        conn = await _get_db_conn()
+        async with _db_lock:
+            cur = await conn.execute("PRAGMA table_info(replies)")
+            cols = [r[1] for r in await cur.fetchall()]
+            await cur.close()
+            if cols and 'post_num' not in cols:
+                await conn.execute("ALTER TABLE replies ADD COLUMN post_num INTEGER")
+            await conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_replies_thread_postnum ON replies(thread_id, post_num)")
+            await conn.commit()
+            cur = await conn.execute("SELECT DISTINCT thread_id FROM replies WHERE post_num IS NULL")
+            todo = [r[0] for r in await cur.fetchall()]
+            await cur.close()
+
+        filled = 0
+        for tid in todo:
+            while True:
+                async with _db_lock:      # 1回ごとにロックを手放し、他のクエリを待たせすぎない
+                    cur = await conn.execute(
+                        "SELECT COALESCE(MAX(post_num), 0) FROM replies WHERE thread_id = ?", [tid])
+                    base = (await cur.fetchone())[0]
+                    await cur.close()
+                    cur = await conn.execute(
+                        "SELECT id FROM replies WHERE thread_id = ? AND post_num IS NULL ORDER BY id LIMIT ?",
+                        [tid, REPLY_POSTNUM_CHUNK])
+                    ids = [r[0] for r in await cur.fetchall()]
+                    await cur.close()
+                    if not ids:
+                        break
+                    await conn.executemany(
+                        "UPDATE replies SET post_num = ? WHERE id = ?",
+                        [(base + i + 1, rid) for i, rid in enumerate(ids)])
+                    await conn.commit()
+                filled += len(ids)
+                if len(ids) < REPLY_POSTNUM_CHUNK:
+                    break
+                await asyncio.sleep(0)
+        if filled:
+            print(f"replies.post_num を {filled} 件採番しました")
+
+        async with _db_lock:
+            await conn.execute(
+                "CREATE TRIGGER IF NOT EXISTS trg_replies_post_num AFTER INSERT ON replies "
+                "WHEN NEW.post_num IS NULL BEGIN "
+                "UPDATE replies SET post_num = "
+                "(SELECT COALESCE(MAX(post_num), 0) + 1 FROM replies WHERE thread_id = NEW.thread_id) "
+                "WHERE id = NEW.id; END")
+            await conn.commit()
+    except Exception as e:
+        print(f"replies.post_num 準備エラー: {e}")
+
+
 async def _ensure_perf_indexes():
     """よく使う検索に必要なインデックスを起動時に保証する(IF NOT EXISTSなので何度実行しても安全)。
     users.public_id にインデックスが無く、スレッド表示のJOIN(replies LEFT JOIN users ON public_id)が
@@ -8730,18 +9021,20 @@ async def admin_dashboard(request: Request):
                 reply_id = None
             if reply_id:
                 reply_res = await execute_query(
-                    "SELECT thread_id, content, author, poster_public_id FROM replies WHERE id = ?",
+                    "SELECT thread_id, content, author, poster_public_id, post_num FROM replies WHERE id = ?",
                     [reply_id]
                 )
                 if reply_res:
                     reply_row = reply_res[0]
                     r_thread_id = reply_row['thread_id']
-                    pos_res = await execute_query(
-                        "SELECT COUNT(*) AS cnt FROM replies WHERE thread_id = ? AND id <= ?",
-                        [r_thread_id, reply_id]
-                    )
                     r['reply_thread_id'] = r_thread_id
-                    r['reply_post_num'] = pos_res[0]['cnt'] if pos_res else None
+                    r['reply_post_num'] = reply_row.get('post_num')
+                    if r['reply_post_num'] is None:        # 未採番のときだけ数える
+                        pos_res = await execute_query(
+                            "SELECT COUNT(*) AS cnt FROM replies WHERE thread_id = ? AND id <= ?",
+                            [r_thread_id, reply_id]
+                        )
+                        r['reply_post_num'] = pos_res[0]['cnt'] if pos_res else None
                     r['reply_content'] = reply_row.get('content')
                     r['reply_author'] = reply_row.get('author')
                     r['reply_poster_public_id'] = reply_row.get('poster_public_id')
