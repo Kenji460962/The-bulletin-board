@@ -21,9 +21,12 @@
     .mh-dock > * { pointer-events: auto; }
 
     @media (min-width: 768px) {
-        /* PC: 右の広告欄(幅330px)の「広告」の真上。広告を下に寄せて上に余白を作る */
-        .ad-space-pc { justify-content: flex-end; }
-        .mh-dock { left: auto; right: 15px; bottom: 290px; width: 300px; align-items: stretch; }
+        /* PC: 普段は右の広告欄の一番上にボタン、そのすぐ下に広告を置く。
+           とくちゃんが登場している間だけ(html.mh-open)、広告を下に寄せて、上にキャラと吹き出しの場所を作る */
+        .ad-space-pc { justify-content: flex-start; padding-top: 64px; }
+        .mh-dock { left: auto; right: 15px; top: 75px; bottom: auto; width: 300px; align-items: stretch; }
+        html.mh-open .ad-space-pc { justify-content: flex-end; padding-top: 10px; }
+        html.mh-open .mh-dock { top: auto; bottom: 290px; }
     }
 
     .mh-btn {
@@ -489,10 +492,38 @@
         });
     }
 
+    // ---- 広告とボタンの位置の切り替え(PC) ----
+    // html.mh-open を付け外しすると広告とボタンの置き場所が変わる。その移動を滑らかにつなぐ。
+    var adBox = document.querySelector('.ad-space-pc');
+    var SLIDE_MS = 420;
+    function slideLayout(change) {
+        var items = [];
+        if (adBox && !mqSp.matches) {
+            Array.prototype.forEach.call(adBox.children, function (c) { items.push(c); });
+            items.push(btn);
+        }
+        var before = items.map(function (el) { return el.getBoundingClientRect().top; });
+        change();
+        if (reduce || !items.length) return Promise.resolve();
+        var anims = [];
+        items.forEach(function (el, i) {
+            var dy = before[i] - el.getBoundingClientRect().top;
+            if (Math.abs(dy) < 1) return;
+            anims.push(el.animate(
+                [{ transform: 'translateY(' + dy + 'px)' }, { transform: 'none' }],
+                { duration: SLIDE_MS, easing: 'cubic-bezier(.4,0,.2,1)' }
+            ));
+        });
+        return Promise.all(anims.map(function (a) {
+            return a.finished.catch(function () {});
+        }));
+    }
+
     // ---- 登場 / 退場 ----
     function enter() {
         if (busy) return;
         busy = true; leaving = false;
+        var slide = slideLayout(function () { document.documentElement.classList.add('mh-open'); });
         btn.disabled = true;
         setBtnLabel('読み込み中…');
 
@@ -502,7 +533,7 @@
         textEl.textContent = '';
         choicesEl.textContent = '';
 
-        ensureViewer().then(function () {
+        Promise.all([ensureViewer(), slide]).then(function () {
             setFace('laugh');   // 回りながら登場する間は「> <」
             setBtnLabel('お話し中…');
             // 吹き出しの高さを確保してから位置を測る(キャラがずれないように)
@@ -539,8 +570,10 @@
             panel.style.visibility = '';
             textEl.textContent = '';
             choicesEl.textContent = '';
-            btn.disabled = false;
             setBtnLabel(BTN_LABEL);
+            return slideLayout(function () { document.documentElement.classList.remove('mh-open'); });
+        }).then(function () {
+            btn.disabled = false;
             busy = false; leaving = false;
         });
     }
