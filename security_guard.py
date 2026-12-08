@@ -90,7 +90,7 @@ ALLOWED_METHODS = {'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'}
 AUTO_BAN_ENABLED = True                           # 悪質な送信を繰り返した端末を既存のBANに連携するか
 AUTO_BAN_THRESHOLD = 3                            # 24時間にこの回数の「悪質な送信」で自動BAN
 TRUSTED_IPS = {x.strip() for x in os.environ.get('GUARD_TRUSTED_IPS', '').split(',') if x.strip()}
-TRACK_MAX_KEYS = 50000                    # 追跡するキー数の上限(メモリ保護)
+TRACK_MAX_KEYS = 75000                    # 追跡するキー数の上限(メモリ保護)
 
 # --- 画像 ---
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024       # 画像1枚の上限
@@ -100,8 +100,8 @@ MAX_OTHER_PIXELS = 25_000_000             # PNG/WebP/GIF(5000x5000相当)。こ�
 MAX_ANIMATION_PIXELS = 2_000_000          # アニメ画像の1フレームあたり
 MAX_ANIMATION_FRAMES = 120
 ALLOWED_FORMATS = {'JPEG', 'PNG', 'GIF', 'WEBP'}
-IMAGE_CONCURRENCY = 2                     # 同時にデコードできる枚数
-IMAGE_MAX_WAITING = 6                     # 待ち行列がこれを超えたら「混み合っています」で断る
+IMAGE_CONCURRENCY = 3                     # 同時にデコードできる枚数(4コアのうち1コアをイベントループとDBに残す)
+IMAGE_MAX_WAITING = 8                     # 待ち行列がこれを超えたら「混み合っています」で断る
 IMG_PER_MIN_TOKEN, IMG_PER_HOUR_TOKEN = 4, 30   # 端末(cookie)ごとの画像投稿: 1分4枚・1時間30枚(主役)
 IMG_PER_MIN_IP, IMG_PER_HOUR_IP = 30, 200        # IP全体(ゆるい上限。共有IPの全員分を想定): 1分30枚・1時間200枚
 IMG_PER_MIN_ANON, IMG_PER_HOUR_ANON = 2, 10      # cookieなし/偽造cookieの匿名枠(IP単位): 1分2枚・1時間10枚
