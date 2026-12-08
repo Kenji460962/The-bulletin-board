@@ -26,6 +26,8 @@ import ipaddress
 from werkzeug.utils import secure_filename
 from werkzeug.security import generate_password_hash, check_password_hash
 from dotenv import load_dotenv
+load_dotenv()
+
 from markupsafe import Markup, escape
 import io
 import shutil
@@ -45,7 +47,7 @@ import casino_games
 import game_service
 import battle_games
 
-load_dotenv()
+
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)   # 全ルート一覧(/docs, /openapi.json)を外部に見せない
 
