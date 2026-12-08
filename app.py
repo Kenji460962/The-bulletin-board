@@ -50,9 +50,9 @@ load_dotenv()
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)   # 全ルート一覧(/docs, /openapi.json)を外部に見せない
 
 
-# 本番ではテンプレートの更新時刻チェックを無効化し、コンパイル済みテンプレートを再利用する。
-templates = Jinja2Templates(directory="templates", auto_reload=False)
 
+templates = Jinja2Templates(directory="templates")
+templates.env.auto_reload = False
 
 # =========================
 # 画像置き場(SATA SSD / S3互換)の点検と空き容量の見張り
