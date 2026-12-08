@@ -28,6 +28,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from dotenv import load_dotenv
 from markupsafe import Markup, escape
 import io
+import shutil
 import struct
 from PIL import Image, ImageOps
 import flood_guard      # 書き込みの行動・内容の監視(連投・コピペ・AI連投・WebSocket接続数)
@@ -49,7 +50,50 @@ load_dotenv()
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)   # 全ルート一覧(/docs, /openapi.json)を外部に見せない
 
 
-templates = Jinja2Templates(directory="templates")
+# 本番ではテンプレートの更新時刻チェックを無効化し、コンパイル済みテンプレートを再利用する。
+templates = Jinja2Templates(directory="templates", auto_reload=False)
+
+
+# =========================
+# 画像置き場(SATA SSD / S3互換)の点検と空き容量の見張り
+# =========================
+async def _verify_object_storage():
+    """起動時にS3互換(MinIO等)またはR2へ接続できるか確認する。"""
+    endpoint = os.environ.get('R2_ENDPOINT')
+    if not endpoint:
+        print('[storage] R2_ENDPOINT が未設定です。画像投稿・アバター・アーカイブは動作しません。')
+        return
+    try:
+        await run_in_threadpool(s3_client.head_bucket, Bucket=R2_BUCKET_NAME)
+        print(f'[storage] オブジェクトストレージへの接続確認完了: バケット "{R2_BUCKET_NAME}" ({endpoint})')
+    except Exception as e:
+        print(f'[storage] オブジェクトストレージの確認でエラー: {e} '
+              f'(MinIO等の起動、バケット名 "{R2_BUCKET_NAME}"、S3_ADDRESSING_STYLE=path などを確認してください)')
+    if not R2_PUBLIC_URL:
+        print('[storage] R2_PUBLIC_URL が未設定です。クライアントから画像を表示するためのURLを設定してください。')
+
+
+MEDIA_WATCH_PATH = os.environ.get('MEDIA_WATCH_PATH', '')   # SATA SSDのマウント先(例: /mnt/sata_ssd または /srv/minio_data)
+MEDIA_MIN_FREE_GB = float(os.environ.get('MEDIA_MIN_FREE_GB', '10.0'))
+_storage_watch_task = None
+
+
+async def _storage_watch_loop():
+    """SATA SSD(128GB)が画像やアーカイブで枯渇しないよう、30分ごとに空き容量を監視してログに警告を出す。"""
+    if not MEDIA_WATCH_PATH:
+        return
+    while True:
+        try:
+            du = await run_in_threadpool(shutil.disk_usage, MEDIA_WATCH_PATH)
+            free_gb = du.free / (1024 ** 3)
+            total_gb = du.total / (1024 ** 3)
+            used_pct = (du.used / du.total * 100) if du.total else 0.0
+            if free_gb < MEDIA_MIN_FREE_GB:
+                print(f'[storage-warning] SATA SSDの空き容量が逼迫しています: 残り {free_gb:.1f}GB / 全体 {total_gb:.0f}GB '
+                      f'(使用率 {used_pct:.0f}%)。古い画像のアーカイブやディスク整理を検討してください。')
+        except Exception as e:
+            print(f'[storage] 空き容量チェックエラー: {e}')
+        await asyncio.sleep(1800)
 
 
 # =========================
@@ -341,9 +385,18 @@ async def _startup_redis():
     # 接続プールとキープアライブを再利用できるようになる。
     _http_client = httpx.AsyncClient(
         timeout=httpx.Timeout(30.0, connect=5.0),
-        limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+        # 外部APIへの接続を再利用し、I/O待ちが重なったときの接続待ちを減らす。
+        limits=httpx.Limits(max_connections=60, max_keepalive_connections=20,
+                            keepalive_expiry=30.0),
     )
     _prime_psutil_cpu()
+    # StarletteのブロッキングI/O用スレッドプールを少しだけ拡張。
+    # i3-9100のCPUを使い切らないよう、既定40から48に抑えて増やす。
+    try:
+        import anyio
+        anyio.to_thread.current_default_thread_limiter().total_tokens = 48
+    except Exception as e:
+        print(f"スレッド上限の設定に失敗(既定のまま動きます): {e}")
 
     # ローカル SQLite(aiosqlite)コネクションを起動時に一度だけ確立する。
     # イベントループ稼働中に開く必要があるため、この起動フック内で生成する。
@@ -384,12 +437,22 @@ async def _startup_redis():
     _pv_writer_task = asyncio.create_task(_pv_writer())
     # 古いアクセス解析データの削除(DBとWALの肥大・集計の遅延を防ぐ)
     _db_maint_task = asyncio.create_task(_db_maintenance_loop())
+    # SATA SSD(オブジェクトストレージ)の接続確認と空き容量監視
+    global _storage_watch_task
+    await _verify_object_storage()
+    _storage_watch_task = asyncio.create_task(_storage_watch_loop())
 
 
 @app.on_event("shutdown")
 async def _shutdown_redis():
     global redis_client, _redis_listener_task, _cache_cleanup_task
-    global _http_client, _pv_writer_task, _db_conn
+    global _http_client, _pv_writer_task, _db_conn, _storage_watch_task
+    if _storage_watch_task:
+        _storage_watch_task.cancel()
+        try:
+            await _storage_watch_task
+        except (asyncio.CancelledError, Exception):
+            pass
     if _redis_listener_task:
         _redis_listener_task.cancel()
         try:
@@ -1198,7 +1261,11 @@ async def _get_db_conn() -> aiosqlite.Connection:
         await _db_conn.execute("PRAGMA foreign_keys=ON")
         await _db_conn.execute("PRAGMA synchronous=NORMAL")   # WALなら安全。コミットごとのfsyncが大幅に減る
         await _db_conn.execute("PRAGMA busy_timeout=5000")
-        await _db_conn.execute("PRAGMA journal_size_limit=33554432")  # WALファイルの肥大防止(32MB)
+        await _db_conn.execute("PRAGMA journal_size_limit=67108864")  # WALファイルの肥大防止(64MB)
+        # 8GB RAM / SSD向け。SQLiteの読み取りキャッシュを確保し、ソート用一時領域をRAMに置く。
+        await _db_conn.execute("PRAGMA cache_size=-65536")             # 64MiBのページキャッシュ
+        await _db_conn.execute("PRAGMA mmap_size=268435456")            # 読み取りmmap上限256MiB
+        await _db_conn.execute("PRAGMA temp_store=MEMORY")              # 一時テーブル・ソート用
         await _db_conn.commit()
     return _db_conn
 
@@ -1381,12 +1448,25 @@ def read_network_speed():
 
 CF_SHARED_SECRET = os.environ.get('CF_SHARED_SECRET')
 
+# 画像・アーカイブの置き場所(SATA SSD上のローカルS3互換・MinIO/Garage等、またはCloudflare R2)。
+# ローカルS3互換を叩く場合、http://host:9000/bucket 形式(pathスタイル)でのアクセスと
+# 接続プール数の拡張が必要になるため、botocoreのConfigで明示する。
+from botocore.config import Config as _BotoConfig
+
+_S3_ADDRESSING = os.environ.get('S3_ADDRESSING_STYLE', 'path')
 s3_client = boto3.client(
     's3',
     endpoint_url=os.environ.get('R2_ENDPOINT'),
     aws_access_key_id=os.environ.get('R2_ACCESS_KEY_ID'),
     aws_secret_access_key=os.environ.get('R2_SECRET_ACCESS_KEY'),
-    region_name='auto'
+    region_name=os.environ.get('R2_REGION', 'auto'),
+    config=_BotoConfig(
+        max_pool_connections=int(os.environ.get('S3_POOL_MAX', '30')),
+        connect_timeout=float(os.environ.get('S3_CONNECT_TIMEOUT', '3.0')),
+        read_timeout=float(os.environ.get('S3_READ_TIMEOUT', '20.0')),
+        retries={'max_attempts': 2, 'mode': 'standard'},
+        s3={'addressing_style': _S3_ADDRESSING},
+    ),
 )
 R2_BUCKET_NAME = os.environ.get('R2_BUCKET_NAME', 'bbs-images')
 R2_PUBLIC_URL = os.environ.get('R2_PUBLIC_URL')
@@ -5362,9 +5442,11 @@ async def thread_view(request: Request, thread_id: int):
                 content_type = _EXT_MIME.get(new_ext, 'application/octet-stream')
                 await run_in_threadpool(
                     s3_client.upload_fileobj, io.BytesIO(processed_bytes), R2_BUCKET_NAME, unique_filename,
-                    ExtraArgs={'ContentType': content_type}
+                    # UUIDファイル名で不変のためブラウザ・nginx側で長期キャッシュさせ、SATA SSDからの読み出しを削減
+                    ExtraArgs={'ContentType': content_type,
+                               'CacheControl': 'public, max-age=31536000, immutable'}
                 )
-                image_url = f"{R2_PUBLIC_URL.rstrip('/')}/{unique_filename}"
+                image_url = f"{R2_PUBLIC_URL.rstrip('/')}/{unique_filename}"   # 配信はnginxがSATA SSD上のオブジェクトから返す
             except security_guard.ImageBusy:
                 return json_resp({"success": False, "error": "画像の処理が混み合っています。少し待ってからもう一度お試しください。"}, 503)
             except ValueError:
@@ -6475,7 +6557,7 @@ def _cap_dict_size(d: dict, max_entries: int):
     """辞書が想定外に肥大化しないよう、エントリ数の上限を強制する。
     上限を超えた分は「最も古い(=挿入順で先頭の)」ものから落とす。
     クールダウン判定は数秒〜数十分で無意味になるため、多少落ちても実害はない。
-    512MB環境ではこの上限が最後の安全弁になる。"""
+    8GB環境でもこの上限が最後の安全弁になる。"""
     if len(d) <= max_entries:
         return
     overflow = len(d) - max_entries
@@ -6523,7 +6605,7 @@ async def _cleanup_memory_caches_loop():
                        _PROXY_CHECK_CACHE, _BANNED_IP_CACHE, _BANNED_TOKEN_CACHE,
                        _BANNED_VISITOR_CACHE, _BIND_THROTTLE,
                        casino_service.LAST_BET_TIMES):  # === カジノ追加 ===
-                _cap_dict_size(_d, 20000)
+                _cap_dict_size(_d, 30000)  # 8GB RAMに合わせ、短期キャッシュを少し広げる
 
 
 
@@ -8083,6 +8165,10 @@ async def _db_maintenance_loop():
                 if deleted < 2000:
                     break
                 await asyncio.sleep(0.5)
+            # 定期的にWALを切り詰め、DB本体とは別にWALが肥大し続けるのを防ぐ。
+            conn = await _get_db_conn()
+            async with _db_lock:
+                await conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             await _dm_image_log_prune()
         except Exception as e:
             print(f"DBメンテナンスエラー: {e}")
@@ -10974,8 +11060,10 @@ app = ProxyHeadersMiddleware(app, trusted_hosts="127.0.0.1")
 
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 8080))
-    # 512MB環境では worker は1つに固定する(増やすと1プロセスあたりの常駐メモリで即OOM)。
-    # 過負荷時の制御は HttpConcurrencyLimit(HTTPのみ・待たせてから503)とWebSocketの接続数上限で行う。
+    # workerは1つのままにする。レート制限・在室・WebSocket状態がプロセス内にあり、
+    # workerを増やすと状態が分裂して制限がworker数分ゆるくなるため。
+    # i3-9100の4コアは非同期I/Oと画像処理の同時実行で活用する。
+    # 過負荷時はHttpConcurrencyLimitと各ガードの上限で処理する。
     # uvicornの limit_concurrency は WebSocket や keep-alive 接続も数えて503になるため使わない。
     uvicorn.run(
         app,
@@ -10983,7 +11071,7 @@ if __name__ == '__main__':
         port=port,
         workers=1,
         timeout_keep_alive=65,   # Cloudflare のキープアライブを再利用する
-        backlog=128,
+        backlog=256,            # 瞬間的な接続集中を受け止める(待ち行列を過度に大きくしない)
         proxy_headers=True,
         forwarded_allow_ips='127.0.0.1',
         timeout_graceful_shutdown=10,
