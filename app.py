@@ -1473,6 +1473,55 @@ s3_client = boto3.client(
 R2_BUCKET_NAME = os.environ.get('R2_BUCKET_NAME', 'bbs-images')
 R2_PUBLIC_URL = os.environ.get('R2_PUBLIC_URL')
 
+
+# =========================
+# Garage 公開オブジェクト配信
+# =========================
+
+_PUBLIC_OBJECT_KEY_PATTERNS = (
+    re.compile(r'avatars/[A-Za-z0-9_-]+_[0-9a-f]{32}\.webp'),
+    re.compile(r'group_icons/[0-9]+_[0-9a-f]{32}\.webp'),
+    re.compile(r'market/[0-9a-f]{32}\.webp'),
+    re.compile(r'market/fonts/[0-9a-f]{32}\.(?:woff2|woff|ttf|otf)'),
+    re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:webp|gif|png)'),
+)
+
+
+def _is_public_object_key(key: str) -> bool:
+    """公開を許可したオブジェクトキーだけを通す。"""
+    if not key or '..' in key or '\\' in key or key.startswith('/'):
+        return False
+    return any(pattern.fullmatch(key) for pattern in _PUBLIC_OBJECT_KEY_PATTERNS)
+
+
+@app.get('/cdn/{key:path}')
+async def cdn_public_object(key: str):
+    """公開対象のオブジェクトだけGarageから取得して配信する。"""
+    if not _is_public_object_key(key):
+        return PlainTextResponse('Not Found', status_code=404)
+
+    try:
+        obj = await run_in_threadpool(
+            lambda: s3_client.get_object(Bucket=R2_BUCKET_NAME, Key=key)
+        )
+        data = await run_in_threadpool(obj['Body'].read)
+
+        content_type = obj.get('ContentType') or 'application/octet-stream'
+        cache_control = obj.get('CacheControl') or 'public, max-age=3600'
+
+        return Response(
+            content=data,
+            media_type=content_type,
+            headers={
+                'Cache-Control': cache_control,
+                'X-Content-Type-Options': 'nosniff',
+            },
+        )
+    except Exception as e:
+        print(f"CDNオブジェクト取得エラー(key={key}): {e}")
+        return PlainTextResponse('Not Found', status_code=404)
+
+
 ALLOWED_AVATAR_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.webp', '.gif'}
 ALLOWED_AVATAR_CONTENT_TYPES = {'image/png', 'image/jpeg', 'image/webp', 'image/gif'}
 MAX_AVATAR_SIZE_BYTES = 3 * 1024 * 1024  # 3MB（アップロード時点の元ファイルに対する上限）
