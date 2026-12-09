@@ -415,6 +415,17 @@ async def _startup_redis():
     await _ensure_season_schema()
     await _ensure_perf_indexes()
     await _ensure_reply_post_num()
+    await _init_read_pool()
+
+    # 起動時に作ったオブジェクト(テンプレート・ルート・モジュール)はGCの走査対象から外し、
+    # 世代0の閾値を上げて小さなGCの頻度を下げる(リクエスト処理中のCPUを少し節約)。
+    try:
+        import gc
+        gc.collect()
+        gc.freeze()
+        gc.set_threshold(20000, 20, 20)
+    except Exception as e:
+        print(f"GC調整に失敗(既定のまま動きます): {e}")
 
     if REDIS_URL:
         try:
@@ -455,6 +466,7 @@ async def _shutdown_redis():
             await _storage_watch_task
         except (asyncio.CancelledError, Exception):
             pass
+    await _close_read_pool()
     if _redis_listener_task:
         _redis_listener_task.cancel()
         try:
@@ -1303,6 +1315,82 @@ app.include_router(admin_db.router)
 # ======================================================
 
 
+# ---------------------------------------------------------------------
+# 読み取り専用コネクションのプール
+# ---------------------------------------------------------------------
+# 旧実装は「SELECTも書き込みも1本の接続+1本のロック」で直列に流していたため、
+# ロビー1回で十数本のSELECTが1列に並び、i3-9100の4コアのうち実質1コアしか
+# DB処理に使えていなかった。WALモードなら読み取りは書き込みと同時に走らせられる
+# ので、SELECTだけを専用の接続(複数)に回す。書き込みと points_service などの
+# 「ロックを握ったまま複数文を流す処理」は従来どおり1本の書き込み用接続に残す
+# (ここは一切変えない)。読み取り接続は「コミット済みのデータ」しか見ないので、
+# 二重消費・二重購入の防止にも影響しない。
+SQLITE_READERS = max(0, int(os.environ.get('SQLITE_READERS', '3')))   # 0 なら従来動作
+_read_pool: "asyncio.Queue | None" = None
+_read_conns: list = []
+_SELECT_RE = re.compile(r"\s*SELECT\b", re.IGNORECASE)
+
+
+async def _init_read_pool():
+    global _read_pool
+    if _read_pool is not None or SQLITE_READERS <= 0:
+        return
+    pool = asyncio.Queue()
+    conns = []
+    try:
+        for _ in range(SQLITE_READERS):
+            c = await aiosqlite.connect(SQLITE_DB_PATH)
+            c.row_factory = aiosqlite.Row
+            await c.execute("PRAGMA busy_timeout=5000")
+            await c.execute("PRAGMA query_only=ON")            # 読み取り専用(誤って書き込まない保険)
+            await c.execute("PRAGMA cache_size=-16384")        # 1接続あたり16MiB
+            await c.execute("PRAGMA mmap_size=268435456")      # mmapはOSのページキャッシュを共有するので実メモリは増えない
+            await c.execute("PRAGMA temp_store=MEMORY")
+            conns.append(c)
+            pool.put_nowait(c)
+    except Exception as e:
+        print(f"読み取り用接続の作成に失敗(従来の1接続動作で続行します): {e}")
+        for c in conns:
+            try:
+                await c.close()
+            except Exception:
+                pass
+        return
+    _read_conns.extend(conns)
+    _read_pool = pool
+    print(f"[db] 読み取り専用接続を{len(conns)}本用意しました")
+
+
+async def _close_read_pool():
+    global _read_pool
+    _read_pool = None
+    while _read_conns:
+        c = _read_conns.pop()
+        try:
+            await c.close()
+        except Exception:
+            pass
+
+
+async def _execute_read(sql, params):
+    """SELECTを読み取り専用接続で実行する。失敗したら呼び出し側が従来経路に切り替える。"""
+    global _d1_slow_query_total
+    pool = _read_pool
+    conn = await pool.get()
+    try:
+        started = time.perf_counter()
+        # execute_fetchall は実行〜取得〜cursorクローズを1回のスレッド往復で済ませる
+        rows = await conn.execute_fetchall(sql, params or [])
+        result = [dict(r) for r in rows]
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        if elapsed_ms >= D1_SLOW_QUERY_MS:
+            _d1_slow_query_total += 1
+            print(f"SQLite 低速クエリ(読取): {elapsed_ms:.0f}ms / {' '.join(sql.split())[:160]}")
+        return result
+    finally:
+        pool.put_nowait(conn)
+
+
 async def execute_query(sql, params=None):
     """ローカル SQLite(aiosqlite)へ非同期で問い合わせる。
 
@@ -1311,6 +1399,12 @@ async def execute_query(sql, params=None):
     - INSERT/UPDATE/DELETE: 実行後に自動で commit() し、空リストを返す。
     """
     global _d1_slow_query_total
+    if _read_pool is not None and sql and _SELECT_RE.match(sql):
+        try:
+            return await _execute_read(sql, params)
+        except Exception as e:
+            print(f"SQLite Query Error(読取): {e} / {sql[:200]}")
+            return []
     conn = await _get_db_conn()
     is_write = bool(_DB_WRITE_RE.match(sql or ""))
 
@@ -8223,6 +8317,11 @@ async def _db_maintenance_loop():
             async with _db_lock:
                 await conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             await _dm_image_log_prune()
+            # クエリプランナー用の統計を更新する(変化したテーブルだけ・短時間で終わる)
+            conn = await _get_db_conn()
+            async with _db_lock:
+                await conn.execute("PRAGMA analysis_limit=400")
+                await conn.execute("PRAGMA optimize")
         except Exception as e:
             print(f"DBメンテナンスエラー: {e}")
         await asyncio.sleep(86400)
@@ -11113,6 +11212,17 @@ app = ProxyHeadersMiddleware(app, trusted_hosts="127.0.0.1")
 
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 8080))
+    try:
+        import uvloop  # noqa: F401
+        _UVICORN_LOOP = 'uvloop'
+    except ImportError:
+        _UVICORN_LOOP = 'auto'
+    try:
+        import httptools  # noqa: F401
+        _UVICORN_HTTP = 'httptools'
+    except ImportError:
+        _UVICORN_HTTP = 'auto'
+    print(f"[boot] event loop={_UVICORN_LOOP}, http={_UVICORN_HTTP}")
     # workerは1つのままにする。レート制限・在室・WebSocket状態がプロセス内にあり、
     # workerを増やすと状態が分裂して制限がworker数分ゆるくなるため。
     # i3-9100の4コアは非同期I/Oと画像処理の同時実行で活用する。
@@ -11123,6 +11233,8 @@ if __name__ == '__main__':
         host='0.0.0.0',
         port=port,
         workers=1,
+        loop=_UVICORN_LOOP,
+        http=_UVICORN_HTTP,
         timeout_keep_alive=65,   # Cloudflare のキープアライブを再利用する
         backlog=256,            # 瞬間的な接続集中を受け止める(待ち行列を過度に大きくしない)
         proxy_headers=True,
