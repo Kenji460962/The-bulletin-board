@@ -1484,6 +1484,8 @@ _PUBLIC_OBJECT_KEY_PATTERNS = (
     re.compile(r'market/[0-9a-f]{32}\.webp'),
     re.compile(r'market/fonts/[0-9a-f]{32}\.(?:woff2|woff|ttf|otf)'),
     re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:webp|gif|png)'),
+    re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:webp|gif|png|jpe?g)'),
+    re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'),
 )
 
 
