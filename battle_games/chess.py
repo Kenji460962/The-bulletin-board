@@ -23,6 +23,7 @@ from game_service import (
     json_resp,
     templates,
 )
+from battle_games.last_move import attach_last_move, save_last_move
 
 router = APIRouter()
 
@@ -311,7 +312,7 @@ async def chess_state(request: Request, room_code: str):
     en_passant_raw = r.get('en_passant')
     en_passant_out = json.loads(en_passant_raw) if en_passant_raw else None
 
-    return {
+    out = {
         'success': True,
         'room_code': r['room_code'],
         'board': board_data,
@@ -328,6 +329,7 @@ async def chess_state(request: Request, room_code: str):
         'has_black': bool(r.get('black_token')),
         'my_color': my,
     }
+    return await attach_last_move(request, 'chess', r['room_code'], r['board'], out)
 
 
 @router.post('/chess/{room_code}/move')
@@ -383,6 +385,15 @@ async def chess_move(request: Request, room_code: str):
     if piece[1] == 'P' and abs(tr - fr) == 2:
         new_en_passant = [(fr + tr) // 2, fc]
 
+    # 直前の一手として相手に見せる内容(取った駒・キャスリング・昇格も含める)
+    is_ep = piece[1] == 'P' and fc != tc and not board[tr * 8 + tc]
+    last_move = {
+        'by': color, 'p': piece[1], 'fr': fr, 'fc': fc, 'tr': tr, 'tc': tc,
+        'x': bool(board[tr * 8 + tc]) or is_ep,
+        'promo': piece[1] == 'P' and tr in (0, 7),
+        'castle': ('K' if tc == 6 else 'Q') if piece[1] == 'K' and abs(tc - fc) == 2 else None,
+    }
+
     board = simulated
     next_color = 'b' if color == 'w' else 'w'
 
@@ -406,6 +417,7 @@ async def chess_move(request: Request, room_code: str):
 
     new_board_json = json.dumps(board)
     new_ep_json = json.dumps(new_en_passant) if new_en_passant else None
+    await save_last_move('chess', code, new_board_json, last_move)
     now = datetime.utcnow().isoformat()
     await execute_query(
         'UPDATE chess_rooms SET board=?,turn=?,updated_at=?,in_check=?,status=?,winner=?,castling=?,en_passant=? WHERE room_code=? AND turn=?',
