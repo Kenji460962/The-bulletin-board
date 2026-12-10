@@ -178,6 +178,7 @@
             -webkit-text-stroke: 1px #0a0a0a;
         }
     </style>
+    <link rel="stylesheet" href="{{ url_for('static', path='game_ui.css') }}">
 </head>
 <body>
 
@@ -313,6 +314,8 @@
             <div class="turn-indicator" id="turn-indicator">読み込み中...</div>
         </div>
 
+        <div class="last-move-box" id="last-move-box"></div>
+
         <div class="board" id="board"></div>
         <div class="msg" id="game-msg"></div>
         <div id="resign-area" style="display:none; margin-top:12px; text-align:center;">
@@ -340,11 +343,26 @@
     {% include '_game_chat.html' %}
     </div>
 
+    <script src="{{ url_for('static', path='game_turn.js') }}"></script>
     <script>
         const roomCode = {{ room.room_code | tojson }};
         let myColor = {{ my_color | tojson }};
         let selected = null; // [r, c]
         let legalTargetsForSelected = [];
+        let lastMove = null; // 相手の直前の一手(サーバーから)
+        const PIECE_NAMES_JA = { K: 'キング', Q: 'クイーン', R: 'ルーク', B: 'ビショップ', N: 'ナイト', P: 'ポーン' };
+
+        function squareName(r, c) { return 'abcdefgh'[c] + (8 - r); }
+
+        function lastMoveText(m) {
+            if (!m) return '';
+            const side = pieceLabel(m.by) + ' ';
+            if (m.castle) return side + 'キャスリング(' + (m.castle === 'K' ? 'キング側' : 'クイーン側') + ')';
+            let t = side + (PIECE_NAMES_JA[m.p] || m.p) + ' ' + squareName(m.fr, m.fc) + (m.x ? ' × ' : ' → ') + squareName(m.tr, m.tc);
+            if (m.x) t += '(駒を取った)';
+            if (m.promo) t += '(クイーンに昇格)';
+            return t;
+        }
         
         // Unicodeのチェス駒マップ
         const PIECE_SYMBOLS = {
@@ -466,7 +484,9 @@
                     cell.className = 'cell ' + (isLight ? 'light' : 'dark');
                     cell.dataset.row = r;
                     cell.dataset.col = c;
-                    
+                    const lmClass = GameTurn.cellClass(lastMove, myColor, r, c);
+                    if (lmClass) cell.classList.add(lmClass);
+
                     if (piece) {
                         const pieceColor = piece[0]; // 'w' or 'b'
                         const pieceType = piece[1];
@@ -609,10 +629,16 @@
         
         async function fetchState() {
             try {
-                const res = await fetch(`/api/chess/${roomCode}/state`);
+                const res = await fetch(GameTurn.stateUrl(`/api/chess/${roomCode}/state`));
                 if (!res.ok) return;
                 const data = await res.json();
                 if (data.my_color) myColor = data.my_color;
+
+                // 手番の色と、相手の直前の一手
+                lastMove = GameTurn.take(data);
+                GameTurn.tint(GameTurn.modeOf(data.status, data.turn, myColor));
+                GameTurn.show('last-move-box', myColor ? '相手の一手' : '直前の一手',
+                    GameTurn.visible(lastMove, myColor) ? lastMoveText(lastMove) : '');
 
                 // boardが文字列で届いた場合に安全に配列へパースする処理を追加
                 let board = data.board;
