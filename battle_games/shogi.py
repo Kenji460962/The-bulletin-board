@@ -23,6 +23,7 @@ from game_service import (
     json_resp,
     templates,
 )
+from battle_games.last_move import attach_last_move, save_last_move
 
 router = APIRouter()
 
@@ -311,7 +312,7 @@ async def shogi_state(request: Request, room_code: str):
     except Exception:
         hands_data = _shogi_empty_hands()
 
-    return {
+    out = {
         'success': True,
         'room_code': r['room_code'],
         'board': board_data,
@@ -327,6 +328,7 @@ async def shogi_state(request: Request, room_code: str):
         'has_gote': bool(r.get('gote_token')),
         'my_color': my,
     }
+    return await attach_last_move(request, 'shogi', r['room_code'], r['board'], out)
 
 
 @router.post('/shogi/{room_code}/move')
@@ -386,6 +388,8 @@ async def shogi_move(request: Request, room_code: str):
 
     captured = board[tr * 9 + tc]
     board = _shogi_apply_move(board, fr, fc, tr, tc, promote=promote)
+    last_move = {'by': color, 'p': typ, 'fr': fr, 'fc': fc, 'tr': tr, 'tc': tc,
+                 'promote': promote, 'x': bool(captured)}
 
     if captured:
         cap_typ = captured[1:]
@@ -412,10 +416,12 @@ async def shogi_move(request: Request, room_code: str):
                                          r.get('sente_member_id'), result_sente,
                                          r.get('gote_member_id'), 1 - result_sente)
 
+    new_board_json = json.dumps(board)
+    await save_last_move('shogi', code, new_board_json, last_move)
     now = datetime.utcnow().isoformat()
     await execute_query(
         'UPDATE shogi_rooms SET board=?,hands=?,turn=?,updated_at=?,in_check=?,status=?,winner=? WHERE room_code=? AND turn=?',
-        [json.dumps(board), json.dumps(hands), next_color, now, (next_color if next_in_check else None), new_status, winner, code, color]
+        [new_board_json, json.dumps(hands), next_color, now, (next_color if next_in_check else None), new_status, winner, code, color]
     )
     if new_status == 'finished':
         await _game_chat_close('shogi', code)
@@ -519,10 +525,13 @@ async def shogi_drop(request: Request, room_code: str):
                                          r.get('sente_member_id'), result_sente,
                                          r.get('gote_member_id'), 1 - result_sente)
 
+    new_board_json = json.dumps(new_board)
+    await save_last_move('shogi', code, new_board_json,
+                         {'by': color, 'p': ptype, 'tr': tr, 'tc': tc, 'drop': True})
     now = datetime.utcnow().isoformat()
     await execute_query(
         'UPDATE shogi_rooms SET board=?,hands=?,turn=?,updated_at=?,in_check=?,status=?,winner=? WHERE room_code=? AND turn=?',
-        [json.dumps(new_board), json.dumps(hands), next_color, now, (next_color if next_in_check else None), new_status, winner, code, color]
+        [new_board_json, json.dumps(hands), next_color, now, (next_color if next_in_check else None), new_status, winner, code, color]
     )
     if new_status == 'finished':
         await _game_chat_close('shogi', code)
