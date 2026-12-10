@@ -22,6 +22,7 @@ from game_service import (
     json_resp,
     templates,
 )
+from battle_games.last_move import attach_last_move, save_last_move
 
 router = APIRouter()
 
@@ -148,7 +149,7 @@ async def game_state(request: Request, room_code: str):
     black_count = board.count('B')
     white_count = board.count('W')
     valid_moves = _othello_valid(board, r['turn']) if r['status'] == 'playing' else []
-    return {
+    out = {
         'success': True,
         'room_code': r['room_code'],
         'board': board,
@@ -165,6 +166,7 @@ async def game_state(request: Request, room_code: str):
         'white_count': white_count,
         'valid_moves': valid_moves,
     }
+    return await attach_last_move(request, 'othello', r['room_code'], board, out)
 
 
 @router.post('/game/{room_code}/move')
@@ -211,6 +213,7 @@ async def game_move(request: Request, room_code: str):
                                              r.get('black_member_id'), result_black,
                                              r.get('white_member_id'), 1 - result_black)
 
+    await save_last_move('othello', code, new_board, {'by': player, 'r': row, 'c': col})
     now = datetime.utcnow().isoformat()
     await execute_query(
         'UPDATE othello_rooms SET board=?,turn=?,status=?,winner=?,updated_at=? WHERE room_code=? AND turn=?',
