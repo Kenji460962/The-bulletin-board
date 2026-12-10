@@ -328,6 +328,7 @@
         <div id="playersArea"></div>
         <div class="status-line" id="statusLine">読み込み中...</div>
         <div id="winnerBanner"></div>
+        <div class="last-move-box" id="last-move-box"></div>
 
         <div id="goteHandRow" class="hand-row"></div>
 
@@ -363,6 +364,7 @@
     {% include '_game_chat.html' %}
     </div>
 
+    <script src="{{ url_for('static', path='game_turn.js') }}"></script>
     <script>
     const ROOM_CODE = {{ room.room_code | tojson }};
     const MY_COLOR = {{ (my_color or '') | tojson }}; // 's' / 'g' / ''
@@ -375,6 +377,26 @@
     let selected = null; // {kind:'board', r, c} | {kind:'hand', piece}
     let candidates = []; // [[r,c], ...]
     let busy = false;
+    let lastMove = null; // 相手の直前の一手(サーバーから)
+    const RANK_KANJI = ['一','二','三','四','五','六','七','八','九'];
+    const KIF_PROMOTED = { P:'と', L:'成香', N:'成桂', S:'成銀', B:'馬', R:'龍' };
+
+    // 棋譜の書き方: ▲7六歩 / △2二角成 / ▲5五角打
+    function lastMoveText(m) {
+        if (!m) return '';
+        const mark = m.by === 's' ? '▲' : '△';
+        const sq = String(9 - m.tc) + RANK_KANJI[m.tr];
+        const typ = m.p || '';
+        let name;
+        if (typ.startsWith('+')) name = KIF_PROMOTED[typ.slice(1)] || typ;
+        else if (typ === 'K') name = m.by === 's' ? '玉' : '王';
+        else name = KANJI[typ] || typ;
+        let t = mark + sq + name;
+        if (m.drop) t += '打';
+        else if (m.promote) t += '成';
+        if (!m.drop) t += '(' + String(9 - m.fc) + RANK_KANJI[m.fr] + 'から)';
+        return t;
+    }
 
     function forward(color) { return color === 's' ? -1 : 1; }
 
@@ -455,11 +477,17 @@
 
     async function refresh() {
         try {
-            const res = await fetch(`/api/shogi/${ROOM_CODE}/state`);
+            const res = await fetch(GameTurn.stateUrl(`/api/shogi/${ROOM_CODE}/state`));
             if (!res.ok) return;
             const data = await res.json();
             if (!data.success) return;
             state = data;
+            // 手番の色と、相手の直前の一手
+            const me = data.my_color || MY_COLOR || null;
+            lastMove = GameTurn.take(data);
+            GameTurn.tint(GameTurn.modeOf(data.status, data.turn, me));
+            GameTurn.show('last-move-box', me ? '相手の一手' : '直前の一手',
+                GameTurn.visible(lastMove, me) ? lastMoveText(lastMove) : '');
             render();
         } catch (e) { /* 通信エラーは無視して次回ポーリングに任せる */ }
     }
@@ -586,6 +614,8 @@
                 const cell = document.createElement('div');
                 cell.className = 'cell';
                 cell.dataset.r = r; cell.dataset.c = c;
+                const lmClass = GameTurn.cellClass(lastMove, state.my_color || MY_COLOR || null, r, c);
+                if (lmClass) cell.classList.add(lmClass);
                 if (selected && selected.kind === 'board' && selected.r === r && selected.c === c) {
                     cell.classList.add('selected');
                 }
