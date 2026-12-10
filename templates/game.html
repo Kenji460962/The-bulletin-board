@@ -513,6 +513,7 @@
             }
         }
     </style>
+    <link rel="stylesheet" href="{{ url_for('static', path='game_ui.css') }}">
 </head>
 
 <body>
@@ -996,6 +997,11 @@
         </div>
 
 
+        <!-- 相手の直前の一手 -->
+
+        <div class="last-move-box" id="last-move-box"></div>
+
+
         <!-- オセロ盤 -->
 
         <div
@@ -1037,6 +1043,7 @@
     </div>
 
 
+    <script src="{{ url_for('static', path='game_turn.js') }}"></script>
     <script>
 
         /* ==================================================
@@ -1050,6 +1057,8 @@
             {{ my_color | tojson }};
 
         let currentBoard = null;
+
+        let lastMove = null;
         let currentTurn = null;
         let currentStatus = null;
 
@@ -1231,6 +1240,13 @@
 
                     cell.dataset.row = r;
                     cell.dataset.col = c;
+
+                    const lmClass =
+                        GameTurn.cellClass(lastMove, myColor, r, c);
+
+                    if (lmClass) {
+                        cell.classList.add(lmClass);
+                    }
 
 
                     /* 駒 */
@@ -1665,9 +1681,11 @@
 
                 const res =
                     await fetch(
-                        `/api/game/${encodeURIComponent(
-                            roomCode
-                        )}/state`,
+                        GameTurn.stateUrl(
+                            `/api/game/${encodeURIComponent(
+                                roomCode
+                            )}/state`
+                        ),
                         {
                             method: 'GET',
 
@@ -1711,6 +1729,24 @@
 
 
                 updateStatusBar(data);
+
+
+                /* 手番の色と、相手の直前の一手 */
+
+                lastMove =
+                    GameTurn.take(data);
+
+                GameTurn.tint(
+                    GameTurn.modeOf(data.status, data.turn, myColor)
+                );
+
+                GameTurn.show(
+                    'last-move-box',
+                    myColor ? '相手の一手' : '直前の一手',
+                    GameTurn.visible(lastMove, myColor)
+                        ? `${pieceLabel(lastMove.by)} ${'abcdefgh'[lastMove.c]}${lastMove.r + 1}`
+                        : ''
+                );
 
 
                 let validMoves = [];
