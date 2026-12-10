@@ -1,4 +1,4 @@
-/* 対戦ゲーム共通デザイン(オセロ・チェス・将棋)
+/* 対戦ゲーム共通デザイン(オセロ・チェス・将棋・人狼)
  * 各テンプレートの </head> 直前で読み込み、元のスタイルを上書きする。
  * 主役は盤。盤を木枠のトレーに載せ、ほかは静かにまとめる。 */
 :root {
@@ -150,12 +150,43 @@ body.turn-theirs .turn-indicator, body.turn-theirs .status-line {
     padding: 14px;
 }
 
+/* 人狼 */
+.card {
+    background: var(--panel-bg);
+    border: 1px solid var(--border-color);
+    border-radius: 16px;
+}
+select {
+    background: var(--bg-color);
+    border: 1px solid var(--border-color);
+    color: var(--text-main);
+    border-radius: 10px;
+    padding: 11px 14px;
+    font-size: 15px;
+}
+select:focus { outline: none; border-color: var(--accent-color); box-shadow: 0 0 0 3px rgba(92, 196, 245, .22); }
+.label { color: var(--text-muted); font-size: 13px; }
+.room-item { background: var(--bg-color); border: 1px solid var(--border-color); border-radius: 10px; }
+.room-item:hover { border-color: var(--text-muted); }
+.phase { font-size: 20px; font-weight: 800; }
+.timer { font-variant-numeric: tabular-nums; font-weight: 800; }
+.pl { background: var(--bg-color); border: 1px solid var(--border-color); border-radius: 10px; }
+.pl.me { border-color: var(--accent-color); }
+.banner {
+    background: var(--panel-bg2);
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    font-weight: 800;
+}
+#log { background: var(--bg-color); border: 1px solid var(--border-color); border-radius: 12px; }
+.sendbar input { border-radius: 10px; }
+
 @media (max-width: 500px) {
     .board {
         margin: 14px auto 12px;
         box-shadow: 0 0 0 6px var(--tray), 0 0 0 7px var(--tray-edge), 0 14px 28px rgba(0, 0, 0, .45);
     }
-    .panel, .game-wrap { border-radius: 12px; }
+    .panel, .game-wrap, .card { border-radius: 12px; }
     .game-wrap { padding: 14px; }
 }
 
