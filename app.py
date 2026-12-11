@@ -3900,6 +3900,15 @@ async def profile_view(request: Request, public_id: str):
     # ゲーム3種の成績・フォロー数・ログイン中会員情報・未読DM件数・ポイント残高も
     # 互いに独立なので並列化する。ポイント残高は points_service 経由で取得し、
     # users.points を直接SELECTしない(広告機能・ゲーム機能と同じ取得経路に揃える)。
+    # 取得するのは「閲覧者本人」の残高。自分のページでは表示用、他人のページでは
+    # ポイント送金フォームに「現在の保有ポイント」として出す(他人の残高は取得しない)。
+    viewer_id = request.session.get('member_id')
+
+    async def _viewer_balance():
+        if not viewer_id:
+            return None
+        return await points_service.get_balance(viewer_id)
+
     othello_res, chess_res, shogi_res, follow_counts, current_member, unread_dm_count, points_balance, user_threads_res = await asyncio.gather(
         execute_query("SELECT rating, wins, losses, draws FROM game_ratings WHERE player_key = ? AND game = ?", [member_key, 'othello']),
         execute_query("SELECT rating, wins, losses, draws FROM game_ratings WHERE player_key = ? AND game = ?", [member_key, 'chess']),
@@ -3907,7 +3916,7 @@ async def profile_view(request: Request, public_id: str):
         get_follow_counts(profile_user['id']),
         get_current_member(request),
         get_unread_dm_count(request),
-        points_service.get_balance(profile_user['id']),
+        _viewer_balance(),
         # このユーザーが立てたスレッド(新しい順・最大50件)。threads.user_id には会員のpublic_idが入る。
         execute_query(
             "SELECT id, title, category, created_at FROM threads WHERE user_id = ? ORDER BY id DESC LIMIT 50",
@@ -3965,6 +3974,9 @@ async def profile_view(request: Request, public_id: str):
         'unread_dm_count': unread_dm_count,
         # ポイント残高は本人の個人ページにのみ表示する(他人の残高は非公開)。
         'points_balance': points_balance if is_own_profile else None,
+        # 他人のページで送金フォームに出す、閲覧者自身の現在の保有ポイント。
+        'my_points_balance': points_balance if (current_member and not is_own_profile) else None,
+        'point_transfer_max': POINT_TRANSFER_MAX,
     })
 
 
