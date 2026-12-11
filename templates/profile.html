@@ -140,6 +140,15 @@
   .points-box-balance { font-size: 24px; font-weight: 800; color: var(--primary); line-height: 1.2; }
   .points-box-balance .unit { font-size: 13px; font-weight: 700; color: var(--text-muted); margin-left: 3px; }
   .points-box-link { font-size: 12.5px; font-weight: 700; color: var(--primary); white-space: nowrap; }
+
+  /* ---- 送金モーダル内の現在の保有ポイント ---- */
+  .transfer-balance {
+    display: flex; justify-content: space-between; align-items: baseline;
+    background: var(--bg); border: 1px solid var(--card-border); border-radius: var(--radius);
+    padding: 10px 12px; margin-bottom: 14px; font-size: 12.5px; color: var(--text-muted);
+  }
+  .transfer-balance strong { font-size: 18px; font-weight: 800; color: var(--primary); }
+  .transfer-balance .unit { font-size: 12px; font-weight: 700; color: var(--text-muted); margin-left: 2px; }
 </style>
 </head>
 <body>
@@ -290,8 +299,14 @@
 <div class="modal-backdrop" id="transfer-modal">
   <div class="modal">
     <h2>{{ profile_user.username }} にポイントを送る</h2>
+    {% if my_points_balance is not none %}
+    <div class="transfer-balance">
+      <span>現在の保有ポイント</span>
+      <span><strong id="my-points-balance">{{ "{:,}".format(my_points_balance) }}</strong><span class="unit">pt</span></span>
+    </div>
+    {% endif %}
     <label for="transfer-amount">送るポイント数</label>
-    <input type="number" id="transfer-amount" min="1" max="100000" step="1" inputmode="numeric" placeholder="例: 100"
+    <input type="number" id="transfer-amount" min="1" max="{{ [my_points_balance if my_points_balance is not none else point_transfer_max, point_transfer_max] | min }}" step="1" inputmode="numeric" placeholder="例: 100"
            style="width:100%;box-sizing:border-box;border:1px solid var(--card-border);border-radius:var(--radius);padding:9px 10px;font-size:13.5px;margin-bottom:14px;background:var(--bg);color:var(--text);">
     <div class="modal-actions">
       <button type="button" class="btn muted" id="transfer-cancel">キャンセル</button>
@@ -359,6 +374,10 @@
   const transferAmount = document.getElementById('transfer-amount');
   const transferSubmit = document.getElementById('transfer-submit');
   let transferRequestId = null;
+  // 閲覧者自身の現在の保有ポイント(取得できなかった場合は null)
+  let myPointsBalance = {{ my_points_balance | tojson }};
+  const myPointsBalanceEl = document.getElementById('my-points-balance');
+  const TRANSFER_MAX = {{ point_transfer_max | tojson }};
   const newRequestId = () => (window.crypto && crypto.randomUUID)
     ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2);
 
@@ -374,6 +393,11 @@
   transferSubmit.addEventListener('click', async () => {
     const amount = parseInt(transferAmount.value, 10);
     if (!Number.isInteger(amount) || amount < 1) { alert('送るポイント数を入力してください。'); return; }
+    if (amount > TRANSFER_MAX) { alert(`1回に送れるのは ${TRANSFER_MAX.toLocaleString()} ポイントまでです。`); return; }
+    if (myPointsBalance !== null && amount > myPointsBalance) {
+      alert(`ポイントが足りません。(現在の保有ポイント: ${myPointsBalance.toLocaleString()} pt)`);
+      return;
+    }
     const name = {{ profile_user.username | tojson }};
     if (!confirm(`${name} さんに ${amount.toLocaleString()} ポイントを送ります。\nよろしいですか？(取り消しはできません)`)) return;
 
@@ -382,6 +406,10 @@
       const data = await postJson(`/api/points/transfer/${PUBLIC_ID}`, { amount, request_id: transferRequestId });
       if (data.success) {
         transferModal.classList.remove('open');
+        // 送金後の残高を画面に反映する(再読み込み不要)
+        myPointsBalance = Number(data.balance);
+        if (myPointsBalanceEl) myPointsBalanceEl.textContent = myPointsBalance.toLocaleString();
+        transferAmount.max = String(Math.min(myPointsBalance, TRANSFER_MAX));
         alert(`${amount.toLocaleString()} ポイントを送りました。\n残高: ${Number(data.balance).toLocaleString()} pt`);
       } else {
         alert(data.error || '送金に失敗しました。');
