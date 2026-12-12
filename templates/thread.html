@@ -571,6 +571,20 @@
     #search-panel .sp-item:hover { background: rgba(127,127,127,.15); }
     #search-panel .sp-meta { font-size: 11px; color: var(--text-muted); margin-bottom: 2px; }
     #search-panel .sp-body { font-size: 13px; line-height: 1.5; word-break: break-word; }
+    #search-panel .sp-bulk { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 12px 0; font-size: 12px; }
+    #search-panel .sp-bulk button { font-size: 12px; padding: 5px 10px; border-radius: 6px; border: 1px solid var(--border-color);
+        background: none; color: inherit; cursor: pointer; }
+    #search-panel .sp-bulk button:disabled { opacity: .4; cursor: default; }
+    #search-panel .sp-bulk [hidden] { display: none; }
+    #search-panel .sp-bulk .sp-danger { border-color: #ef4444; color: #ef4444; }
+    #search-panel.selecting .sp-item { position: relative; padding-left: 34px; }
+    #search-panel.selecting .sp-item::before { content: ""; position: absolute; left: 8px; top: 10px; width: 16px; height: 16px;
+        box-sizing: border-box; border: 2px solid var(--text-muted); border-radius: 4px; }
+    #search-panel.selecting .sp-item[aria-pressed="true"] { background: rgba(127,127,127,.18); }
+    #search-panel.selecting .sp-item[aria-pressed="true"]::before { border-color: var(--accent-color); background: var(--accent-color);
+        box-shadow: inset 0 0 0 2px var(--bg-color); }
+    #search-panel .sp-item[data-done] { opacity: .45; }
+    #search-panel .sp-item[data-done]::before { display: none; }
     #search-panel mark { background: rgba(250, 204, 21, .45); color: inherit; border-radius: 2px; padding: 0 1px; }
     #search-panel .sp-more { margin: 4px 8px 8px; padding: 6px; font-size: 12px; cursor: pointer; background: none;
         color: inherit; border: 1px solid var(--border-color); border-radius: 6px; }
@@ -960,7 +974,7 @@
                 <span class="post-num" onclick="quoteReply({{ r.post_num }})">#{{ r.post_num }}</span>
 
                 <span class="post-avatar">
-                    {% if r.icon_path %}
+                    {% if r.icon_path and r.user_id != '???' %}
                     <img src="{{ r.icon_path }}" alt="" loading="lazy" decoding="async">
                     {% else %}
                     {{ (r.author or '?')[:1] }}
@@ -968,7 +982,8 @@
                 </span>
 
                 {% set role_cls = 'post-name' %}
-                {% if r.role == 'admin' or r.is_admin %}
+                {% if r.user_id == '???' %}{# 非表示・削除済み #}
+                {% elif r.role == 'admin' or r.is_admin %}
                     {% set role_cls = 'role-admin' %}
                 {% elif r.role == 'pr' %}
                     {% set role_cls = 'role-pr' %}
@@ -982,10 +997,10 @@
                     {% set role_cls = 'role-dev' %}
                 {% endif %}
 
-                {% if r.poster_public_id %}
-                <a href="{{ url_for('profile_view', public_id=r.poster_public_id) }}" target="_blank" class="{{ role_cls }}" style="text-decoration: none;">{{ r.author }}{% if r.role == 'admin' %}★{% endif %}</a>
+                {% if r.poster_public_id and r.user_id != '???' %}
+                <a href="{{ url_for('profile_view', public_id=r.poster_public_id) }}" target="_blank" class="{{ role_cls }}" style="text-decoration: none;">{{ r.author }}{% if r.role == 'admin' and r.user_id != '???' %}★{% endif %}</a>
                 {% else %}
-                <span class="{{ role_cls }}">{{ r.author }}{% if r.role == 'admin' %}★{% endif %}</span>
+                <span class="{{ role_cls }}">{{ r.author }}{% if r.role == 'admin' and r.user_id != '???' %}★{% endif %}</span>
                 {% endif %}
                 {% if r.is_op %}
                 <span style="color: var(--text-muted); font-size: 11px; opacity: 0.7;">(スレ主)</span>
@@ -1490,7 +1505,9 @@
             }
 
             let roleCls = 'post-name';
-            if (reply.role === 'admin' || reply.is_admin) {
+            if (reply.user_id === '???') {
+                // 非表示・削除済み: 役職の表示を出さない
+            } else if (reply.role === 'admin' || reply.is_admin) {
                 roleCls = 'role-admin';
             } else if (reply.role === 'pr') {
                 roleCls = 'role-pr';
@@ -1507,7 +1524,7 @@
             const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
                 '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
             }[c]));
-            const starHtml = (reply.role === 'admin') ? '★' : '';
+            const starHtml = (reply.role === 'admin' && reply.user_id !== '???') ? '★' : '';
             const opHtml = reply.is_op ? `<span style="color: var(--text-muted); font-size: 11px; opacity: 0.7;">(スレ主)</span>` : '';
 
             let imgHtml = '';
@@ -1759,7 +1776,7 @@
 
             async function run(more) {
                 const f = collect();
-                if (!more) { nextCursor = null; list.textContent = ''; moreBtn.hidden = true; }
+                if (!more) { nextCursor = null; list.textContent = ''; moreBtn.hidden = true; syncBulk(); }
                 if (!hasCondition(f)) { statusEl.textContent = ''; seq++; setProgress(false); return; }
                 const my = ++seq;
                 statusEl.textContent = '検索中…';
@@ -1783,7 +1800,20 @@
                         body.className = 'sp-body';
                         highlight(body, r.text || '', terms);
                         item.append(meta, body);
+                        item.dataset.id = r.id;
+                        if (selecting) item.setAttribute('aria-pressed', 'false');
                         item.addEventListener('click', () => {
+                            if (selecting) {
+                                if (item.dataset.done || bulkBusy) return;
+                                const on = item.getAttribute('aria-pressed') !== 'true';
+                                if (on && list.querySelectorAll('.sp-item[aria-pressed="true"]').length >= BULK_MAX) {
+                                    statusEl.textContent = `一度に選べるのは${BULK_MAX}件までです。`;
+                                    return;
+                                }
+                                item.setAttribute('aria-pressed', on ? 'true' : 'false');
+                                syncBulk();
+                                return;
+                            }
                             if (window.innerWidth < 700) closePanel();   // 狭い画面では結果を閉じて、レスを見せる
                             jumpToReply(r.id, r.post_num);
                         });
@@ -1806,6 +1836,89 @@
                 } catch (err) {
                     if (my === seq) { statusEl.textContent = '検索に失敗しました。'; setProgress(false); }
                 }
+            }
+
+            // ---- まとめて非表示・削除(運営のみ) ----
+            const canHide = {{ 'true' if can_hide_replies else 'false' }};
+            const canDelete = {{ 'true' if can_delete_replies else 'false' }};
+            const BULK_MAX = 150;
+            let selecting = false, bulkBusy = false, syncBulk = () => {};
+
+            function buildBulk() {
+                const bar = document.createElement('div');
+                bar.className = 'sp-bulk';
+                const mk = (text, cls) => {
+                    const b = document.createElement('button');
+                    b.type = 'button'; b.textContent = text;
+                    if (cls) b.className = cls;
+                    bar.appendChild(b);
+                    return b;
+                };
+                const toggle = mk('選択する'), all = mk('すべて選択'), count = document.createElement('span');
+                bar.appendChild(count);
+                const hide = mk('非表示'), del = canDelete ? mk('削除', 'sp-danger') : null;
+                const picked = () => Array.from(list.querySelectorAll('.sp-item[aria-pressed="true"]'));
+                const selectable = () => Array.from(list.querySelectorAll('.sp-item:not([data-done])'));
+
+                syncBulk = () => {
+                    const n = picked().length;
+                    panel.classList.toggle('selecting', selecting);
+                    toggle.textContent = selecting ? '選択をやめる' : '選択する';
+                    [all, count, hide, del].forEach(el => { if (el) el.hidden = !selecting; });
+                    count.textContent = `${n} / ${BULK_MAX}件`;
+                    toggle.disabled = all.disabled = bulkBusy;
+                    hide.disabled = bulkBusy || !n;
+                    if (del) del.disabled = bulkBusy || !n;
+                };
+                toggle.addEventListener('click', () => {
+                    selecting = !selecting;
+                    selectable().forEach(i => selecting ? i.setAttribute('aria-pressed', 'false') : i.removeAttribute('aria-pressed'));
+                    syncBulk();
+                });
+                all.addEventListener('click', () => {
+                    const items = selectable();
+                    const on = picked().length < Math.min(items.length, BULK_MAX);
+                    items.forEach((i, k) => i.setAttribute('aria-pressed', on && k < BULK_MAX ? 'true' : 'false'));
+                    syncBulk();
+                });
+
+                async function apply(action) {
+                    const items = picked();
+                    if (!items.length) return;
+                    const label = action === 'hide' ? '非表示' : '削除';
+                    const note = action === 'hide' ? 'あとで管理画面から元に戻せます。' : '削除すると元に戻せません。';
+                    if (!confirm(`${items.length}件のレスを${label}にします。${note}`)) return;
+                    bulkBusy = true; syncBulk();
+                    let ok = 0, skip = 0, error = '';
+                    for (let i = 0; i < items.length && !error; i += 50) {
+                        const part = items.slice(i, i + 50);
+                        statusEl.textContent = `${label}にしています… ${i} / ${items.length}`;
+                        try {
+                            const res = await fetch('/api/admin/replies/bulk', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ thread_id: threadId, action, reply_ids: part.map(el => Number(el.dataset.id)) })
+                            });
+                            const data = await res.json().catch(() => ({}));
+                            const done = new Set(data.done || []);
+                            part.forEach(el => {
+                                if (!done.has(Number(el.dataset.id))) return;
+                                el.dataset.done = '1';
+                                el.removeAttribute('aria-pressed');
+                                el.querySelector('.sp-body').textContent = `${label}にしました`;
+                            });
+                            ok += done.size;
+                            skip += (data.skipped || []).length;
+                            if (!res.ok || !data.success) error = data.error || '失敗しました。';
+                        } catch (e) { error = '通信に失敗しました。'; }
+                    }
+                    bulkBusy = false; syncBulk();
+                    statusEl.textContent = `${ok}件を${label}にしました` + (skip ? `(対象外 ${skip}件)` : '') + (error ? ` ${error}` : '');
+                }
+                hide.addEventListener('click', () => apply('hide'));
+                if (del) del.addEventListener('click', () => apply('delete'));
+                syncBulk();
+                return bar;
             }
 
             function build() {
@@ -1881,6 +1994,7 @@
                 progEl.className = 'sp-progress';
                 progEl.appendChild(document.createElement('span'));
                 panel.append(bar, advWrap, statusEl, progEl, list, moreBtn);
+                if (canHide) panel.insertBefore(buildBulk(), list);
                 document.body.appendChild(panel);
 
                 const schedule = () => { clearTimeout(timer); timer = setTimeout(() => run(false), 450); };
