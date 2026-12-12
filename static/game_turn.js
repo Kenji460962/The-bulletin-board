@@ -1,131 +1,94 @@
-/* 対戦ゲーム共通デザイン(オセロ・チェス・将棋・人狼)
- * 各テンプレートの </head> 直前で読み込み、元のスタイルを上書きする。
- * 箱や枠で区切らず、余白と文字の強弱で分ける。主役は盤。 */
-:root {
-    --bg-color: #18191c;
-    --panel-bg: #212226;
-    --panel-bg2: #2b2d32;
-    --border-color: #303136;
-    --text-main: #ececee;
-    --text-muted: #9c9ea6;
-    --accent-color: #5cc4f5;
-    --accent-hover: #3fb2ea;
-    --danger: #f07a7a;
-}
+/* 対戦ゲーム共通(オセロ・チェス・将棋)
+ * - 自分の番: 画面全体を薄い青 / 相手の番: 薄い赤
+ * - 自分の番が回ってきたら、相手が直前に指した手を表示(盤面のマスも強調)
+ * 各テンプレートは GameTurn.stateUrl() / take() / tint() / show() / cellClass() を呼ぶだけ。
+ * 表示は箱や枠で囲まず、色と細い線だけで示す。
+ */
+(function () {
+    var css = [
+        ':root{--turn-mine:56,189,248;--turn-theirs:248,113,113;--lm:250,204,21;}',
+        '.turn-tint{position:fixed;inset:0;pointer-events:none;z-index:9998;opacity:0;transition:opacity .35s ease,background-color .35s ease,box-shadow .35s ease;}',
+        'body.turn-mine .turn-tint{opacity:1;background:rgba(var(--turn-mine),.12);box-shadow:inset 0 0 70px rgba(var(--turn-mine),.14);}',
+        'body.turn-theirs .turn-tint{opacity:1;background:rgba(var(--turn-theirs),.10);box-shadow:inset 0 0 70px rgba(var(--turn-theirs),.11);}',
+        '.last-move-box{display:none;align-items:center;gap:8px;margin:0 0 12px;padding:0 0 8px;font-size:14px;',
+        'background:none;border:0;border-bottom:1px solid var(--border-color,#34363c);border-radius:0;color:inherit;}',
+        '.last-move-box.show{display:flex;}',
+        '.last-move-box svg{flex:0 0 auto;width:18px;height:18px;color:rgb(var(--lm));}',
+        '.last-move-box .lm-label{opacity:.75;font-size:12px;white-space:nowrap;}',
+        '.last-move-box .lm-text{font-weight:700;}',
+        '.cell.lm-from::before,.cell.lm-to::before{content:"";position:absolute;inset:0;pointer-events:none;}',
+        '.cell.lm-from::before{background:rgba(var(--lm),.22);}',
+        '.cell.lm-to::before{background:rgba(var(--lm),.30);box-shadow:inset 0 0 0 3px rgba(var(--lm),.95);}',
+        '@media (prefers-reduced-motion:reduce){.turn-tint{transition:none;}}'
+    ].join('');
+    var style = document.createElement('style');
+    style.textContent = css;
+    document.head.appendChild(style);
 
-body {
-    font-family: 'Inter', 'Hiragino Sans', 'Noto Sans JP', system-ui, sans-serif;
-    background: var(--bg-color);
-    color: var(--text-main);
-    line-height: 1.6;
-    -webkit-font-smoothing: antialiased;
-}
+    var tintEl = null;
+    function ensureTint() {
+        if (!tintEl && document.body) {
+            tintEl = document.createElement('div');
+            tintEl.className = 'turn-tint';
+            tintEl.setAttribute('aria-hidden', 'true');
+            document.body.appendChild(tintEl);
+        }
+    }
 
-/* 上部ナビ */
-.top-nav { font-size: 13px; margin-bottom: 20px; }
-.top-nav a { color: var(--text-muted); text-decoration: none; margin-right: 16px; }
-.top-nav a:hover { color: var(--text-main); }
+    var seenKey = null;     // サーバーから last_move を受け取った盤面のキー
+    var lastMove = null;    // その盤面に対応する直前の一手
 
-/* 見出し */
-h1, .lobby-panel h1 { font-size: 22px; font-weight: 700; line-height: 1.35; margin: 0 0 4px; }
-h2, .lobby-panel h2 { font-size: 13px; font-weight: 400; color: var(--text-muted); margin: 0 0 24px; }
+    // 曲線の矢印アイコン(絵文字は使わない)
+    var ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        + '<path d="M4 17C6 9.5 11 6.5 18 7"/><path d="M14.5 3.5C16 5 17 6 18 7C17 8 16 9 14.5 10.5"/></svg>';
 
-/* 土台は箱にしない */
-.panel, .game-wrap, .card { background: none; border: 0; border-radius: 0; box-shadow: none; }
-.panel, .game-wrap { padding: 0; }
-.card { padding-left: 0; padding-right: 0; }
-
-/* 入力欄 */
-input[type="text"], .lobby-panel input[type="text"], select {
-    background: var(--panel-bg);
-    border: 1px solid transparent;
-    color: var(--text-main);
-    border-radius: 6px;
-    padding: 10px 12px;
-    font-size: 15px;
-}
-input[type="text"]:focus, .lobby-panel input[type="text"]:focus, select:focus { outline: none; border-color: var(--accent-color); }
-
-/* ボタン */
-button, .btn, .lobby-panel button {
-    background: var(--accent-color);
-    color: #08223a;
-    border: 0;
-    border-radius: 6px;
-    font-weight: 700;
-    padding: 10px 18px;
-    cursor: pointer;
-}
-button:hover, .btn:hover, .lobby-panel button:hover { background: var(--accent-hover); }
-button:disabled, .btn:disabled, .lobby-panel button:disabled { background: #3a3c42; color: var(--text-muted); cursor: not-allowed; }
-.btn.secondary, .copy-btn, #copy-link-btn { background: var(--panel-bg2); color: var(--text-main); border: 0; }
-.btn.secondary:hover, .copy-btn:hover, #copy-link-btn:hover { background: #35373d; }
-/* 降参は文字だけ(テンプレートの style 属性を打ち消すため !important) */
-#resign-btn { background: none !important; border: 0 !important; color: var(--text-muted) !important; font-weight: 500 !important; text-decoration: underline; text-underline-offset: 4px; }
-#resign-btn:hover { color: var(--danger) !important; }
-button:focus-visible, .btn:focus-visible, a:focus-visible, .cell:focus-visible, .hand-piece:focus-visible {
-    outline: 2px solid var(--accent-color);
-    outline-offset: 2px;
-}
-
-/* 部屋コード */
-.room-code-box {
-    background: none;
-    border: 0;
-    border-bottom: 1px solid var(--border-color);
-    border-radius: 0;
-    padding: 0 0 10px;
-    margin-bottom: 12px;
-}
-.room-code-box strong, .room-code-box .code { font-size: 18px; letter-spacing: .14em; color: var(--text-main); font-variant-numeric: tabular-nums; }
-
-/* 対局者: 手番の人は名前の前に点 */
-.players-box { display: grid; gap: 2px; margin-bottom: 12px; font-size: 14px; }
-.player-row { background: none; border: 0; border-radius: 0; box-shadow: none; padding: 3px 0; margin: 0; }
-.player-row::before { content: ""; flex: 0 0 auto; width: 6px; height: 6px; margin-right: 8px; border-radius: 50%; }
-.player-row.active { box-shadow: none; }
-.player-row.active::before { background: var(--accent-color); }
-.player-row .player-name { margin-right: auto; }
-
-/* 手番の表示は文字の色だけ */
-.turn-indicator, .status-line { background: none; padding: 0; font-size: 15px; font-weight: 700; }
-.status-line { margin: 10px 0; }
-body.turn-mine .turn-indicator, body.turn-mine .status-line { color: #8fd6fa; }
-body.turn-theirs .turn-indicator, body.turn-theirs .status-line { color: #f6a5a5; }
-
-/* game_turn.js が足す部品の枠を外す */
-html body.turn-mine .turn-tint { box-shadow: inset 0 0 70px rgba(var(--turn-mine), .14); }
-html body.turn-theirs .turn-tint { box-shadow: inset 0 0 70px rgba(var(--turn-theirs), .11); }
-body .last-move-box { background: none; border: 0; border-radius: 0; padding: 0; }
-body .last-move-box svg { color: rgb(var(--lm)); }
-body button.haze-toggle { border: 0; background: var(--panel-bg2); color: var(--text-muted); font-weight: 500; }
-
-/* 盤 */
-.board { margin: 14px auto; box-shadow: none; border-radius: 2px; }
-.board:has(.cell.light) { border: 0; }
-
-/* 持ち駒(将棋) */
-.hand-row { background: none; border: 0; border-radius: 0; padding: 4px 0; }
-.hand-piece { border-radius: 4px; }
-
-/* メッセージ・結果 */
-.msg, .msg-toast { text-align: center; }
-.msg.error, .msg-toast { color: var(--danger); }
-.result-banner, .winner-banner, .banner {
-    background: none;
-    border: 0;
-    border-radius: 0;
-    font-size: 20px;
-    font-weight: 700;
-    padding: 8px 0;
-}
-
-/* 人狼 */
-.label { color: var(--text-muted); font-size: 13px; }
-.room-item, .pl { background: none; border: 0; border-bottom: 1px solid var(--border-color); border-radius: 0; }
-.room-item:hover { background: var(--panel-bg); }
-.pl.me { border-bottom-color: var(--accent-color); }
-.phase { font-size: 20px; font-weight: 700; }
-.timer { font-variant-numeric: tabular-nums; font-weight: 700; }
-#log { background: var(--panel-bg); border: 0; border-radius: 6px; }
-.sendbar input { border-radius: 6px; }
+    window.GameTurn = {
+        /* state APIのURLに、すでに受け取った盤面キーを付ける(同じ盤面ならサーバーは表を読まない) */
+        stateUrl: function (base) {
+            if (!seenKey) return base;
+            return base + (base.indexOf('?') < 0 ? '?' : '&') + 'seen=' + encodeURIComponent(seenKey);
+        },
+        /* state APIの返り値から直前の一手を取り出す(返ってこなかったときは前回のものを使う) */
+        take: function (data) {
+            if (data && Object.prototype.hasOwnProperty.call(data, 'last_move')) {
+                lastMove = data.last_move || null;
+                seenKey = data.move_key || null;
+            }
+            return lastMove;
+        },
+        /* 'mine' / 'theirs' / null(観戦・待機・終局) */
+        tint: function (mode) {
+            ensureTint();
+            var b = document.body;
+            if (!b) return;
+            b.classList.toggle('turn-mine', mode === 'mine');
+            b.classList.toggle('turn-theirs', mode === 'theirs');
+        },
+        modeOf: function (status, turn, myColor) {
+            if (status !== 'playing' || !myColor) return null;
+            return turn === myColor ? 'mine' : 'theirs';
+        },
+        /* 相手の手(観戦者には直前の手)を見せるべきか */
+        visible: function (move, myColor) {
+            return !!(move && (!myColor || move.by !== myColor));
+        },
+        /* 表示欄に文字を出す。text が空なら隠す */
+        show: function (boxId, label, text) {
+            var box = document.getElementById(boxId);
+            if (!box) return;
+            if (!text) { box.classList.remove('show'); box.innerHTML = ''; return; }
+            box.innerHTML = ICON + '<span class="lm-label"></span><span class="lm-text"></span>';
+            box.querySelector('.lm-label').textContent = label;
+            box.querySelector('.lm-text').textContent = text;
+            box.classList.add('show');
+        },
+        /* 盤面の (r, c) に付けるクラス */
+        cellClass: function (move, myColor, r, c) {
+            if (!this.visible(move, myColor)) return '';
+            if (move.tr === r && move.tc === c) return 'lm-to';
+            if (move.r === r && move.c === c) return 'lm-to';
+            if (!move.drop && move.fr === r && move.fc === c) return 'lm-from';
+            return '';
+        }
+    };
+})();
