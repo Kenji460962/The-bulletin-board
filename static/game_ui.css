@@ -1,18 +1,16 @@
 /* 対戦ゲーム共通デザイン(オセロ・チェス・将棋・人狼)
  * 各テンプレートの </head> 直前で読み込み、元のスタイルを上書きする。
- * 主役は盤。盤を木枠のトレーに載せ、ほかは静かにまとめる。 */
+ * 箱・角丸・影・丸薬は使わない。区切りは細い線だけ。主役は盤。 */
 :root {
     --bg-color: #18191c;
     --panel-bg: #212226;
     --panel-bg2: #2b2d32;
-    --border-color: #393b42;
-    --text-main: #f2f2f4;
+    --border-color: #34363c;
+    --text-main: #ececee;
     --text-muted: #9c9ea6;
     --accent-color: #5cc4f5;
     --accent-hover: #3fb2ea;
     --danger: #f07a7a;
-    --tray: #3a2a1c;
-    --tray-edge: #5b4430;
 }
 
 body {
@@ -24,172 +22,194 @@ body {
 }
 
 /* 上部ナビ */
-.top-nav { font-size: 13px; margin-bottom: 18px; }
-.top-nav a { color: var(--text-muted); text-decoration: none; }
+.top-nav { font-size: 13px; margin-bottom: 18px; padding-bottom: 10px; border-bottom: 1px solid var(--border-color); }
+.top-nav a { color: var(--text-muted); text-decoration: none; margin-right: 16px; }
 .top-nav a:hover { color: var(--text-main); }
 
 /* 見出し */
-h1 { font-size: clamp(24px, 5vw, 32px); font-weight: 800; letter-spacing: -0.01em; line-height: 1.25; margin: 0 0 4px; }
-h2, .lobby-panel h2 { font-size: 14px; font-weight: 500; color: var(--text-muted); margin: 0 0 22px; }
+h1, .lobby-panel h1 { font-size: 22px; font-weight: 700; line-height: 1.35; margin: 0 0 4px; }
+h2, .lobby-panel h2 { font-size: 13px; font-weight: 400; color: var(--text-muted); margin: 0 0 20px; }
 
-/* パネル */
-.panel, .game-wrap {
-    background: var(--panel-bg);
-    border: 1px solid var(--border-color);
-    border-radius: 16px;
+/* 土台は箱にしない(背景・枠・角丸・影なし) */
+.panel, .game-wrap, .card {
+    background: none;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
 }
-.game-wrap { padding: 20px; }
+.panel, .game-wrap { padding: 0; }
+.card { padding: 14px 0; border-top: 1px solid var(--border-color); }
+.card:first-of-type { border-top: 0; }
 
-/* 入力欄 */
-input[type="text"], .lobby-panel input[type="text"] {
-    background: var(--bg-color);
-    border: 1px solid var(--border-color);
+/* 入力欄: 下線だけ */
+input[type="text"], .lobby-panel input[type="text"], select {
+    background: none;
+    border: 0;
+    border-bottom: 1px solid var(--border-color);
     color: var(--text-main);
-    border-radius: 10px;
-    padding: 11px 14px;
+    border-radius: 0;
+    padding: 9px 2px;
     font-size: 15px;
 }
-input[type="text"]:focus { outline: none; border-color: var(--accent-color); box-shadow: 0 0 0 3px rgba(92, 196, 245, .22); }
+select option { background: var(--panel-bg); color: var(--text-main); }
+input[type="text"]:focus, .lobby-panel input[type="text"]:focus, select:focus {
+    outline: none;
+    border-bottom-color: var(--accent-color);
+}
 
-/* ボタン */
+/* ボタン: 平らで角はほぼ丸めない */
 button, .btn, .lobby-panel button {
     background: var(--accent-color);
     color: #08223a;
-    border: none;
-    border-radius: 10px;
+    border: 0;
+    border-radius: 2px;
     font-weight: 700;
-    padding: 11px 18px;
+    padding: 10px 18px;
     cursor: pointer;
-    transition: background-color .15s ease, transform .1s ease;
 }
 button:hover, .btn:hover, .lobby-panel button:hover { background: var(--accent-hover); }
-button:active, .btn:active { transform: translateY(1px); }
 button:disabled, .btn:disabled, .lobby-panel button:disabled { background: #3a3c42; color: var(--text-muted); cursor: not-allowed; }
 .btn.secondary, .copy-btn, #copy-link-btn {
-    background: transparent;
+    background: none;
     color: var(--text-main);
     border: 1px solid var(--border-color);
 }
-.btn.secondary:hover, .copy-btn:hover, #copy-link-btn:hover { background: var(--panel-bg2); }
-#resign-btn:hover { background: rgba(240, 122, 122, .12) !important; }
+.btn.secondary:hover, .copy-btn:hover, #copy-link-btn:hover { background: var(--panel-bg); }
+/* 降参は文字だけ(テンプレートの style 属性を打ち消すため !important) */
+#resign-btn {
+    background: none !important;
+    border: 0 !important;
+    color: var(--text-muted) !important;
+    font-weight: 500 !important;
+    text-decoration: underline;
+    text-underline-offset: 4px;
+    padding-left: 4px;
+    padding-right: 4px;
+}
+#resign-btn:hover { color: var(--danger) !important; background: none !important; }
 button:focus-visible, .btn:focus-visible, a:focus-visible, .cell:focus-visible, .hand-piece:focus-visible {
     outline: 2px solid var(--accent-color);
     outline-offset: 2px;
 }
 
-/* 部屋コード */
+/* 部屋コード: 下に線 */
 .room-code-box {
-    background: transparent;
-    border: 1px solid var(--border-color);
-    border-radius: 12px;
-    padding: 10px 14px;
+    background: none;
+    border: 0;
+    border-bottom: 1px solid var(--border-color);
+    border-radius: 0;
+    padding: 0 0 10px;
+    margin-bottom: 12px;
 }
 .room-code-box strong, .room-code-box .code {
-    font-size: 20px;
-    letter-spacing: .18em;
+    font-size: 18px;
+    letter-spacing: .14em;
     color: var(--text-main);
     font-variant-numeric: tabular-nums;
 }
 
-/* 対局者 */
-.players-box { display: grid; gap: 6px; margin-bottom: 12px; font-size: 14px; }
+/* 対局者: 行を線で区切る。手番の人は名前の前に点 */
+.players-box { display: block; margin-bottom: 12px; font-size: 14px; }
 .player-row {
-    border-radius: 10px;
-    padding: 8px 12px;
-    background: var(--bg-color);
-    border: 1px solid transparent;
+    background: none;
+    border: 0;
+    border-bottom: 1px solid var(--border-color);
+    border-radius: 0;
+    box-shadow: none;
+    padding: 7px 0;
+    margin: 0;
 }
-.player-row.active { border-color: var(--accent-color); background: rgba(92, 196, 245, .08); }
+.player-row:last-child { border-bottom: 0; }
+.player-row::before { content: ""; flex: 0 0 auto; width: 6px; height: 6px; margin-right: 8px; border-radius: 50%; }
+.player-row.active { background: none; box-shadow: none; }
+.player-row.active::before { background: var(--accent-color); }
+.player-row .player-name { margin-right: auto; }
 
-/* 手番の表示(画面の色と同じ青/赤でそろえる) */
+/* 手番の表示は文字の色だけ */
 .turn-indicator, .status-line {
-    width: fit-content;
-    border-radius: 999px;
-    padding: 6px 14px;
-    font-size: 14px;
+    background: none;
+    box-shadow: none;
+    border-radius: 0;
+    padding: 0;
+    font-size: 15px;
     font-weight: 700;
-    background: var(--panel-bg2);
-    transition: background-color .3s ease, color .3s ease;
 }
-.status-line { margin: 10px auto; }
-body.turn-mine .turn-indicator, body.turn-mine .status-line {
-    background: rgba(92, 196, 245, .18);
-    color: #c9ecff !important;
-    box-shadow: inset 0 0 0 1px rgba(92, 196, 245, .55);
-}
-body.turn-theirs .turn-indicator, body.turn-theirs .status-line {
-    background: rgba(240, 122, 122, .14);
-    color: #ffd0d0 !important;
-    box-shadow: inset 0 0 0 1px rgba(240, 122, 122, .45);
-}
+.status-line { margin: 10px 0; }
+body.turn-mine .turn-indicator, body.turn-mine .status-line { color: #8fd6fa !important; background: none; box-shadow: none; }
+body.turn-theirs .turn-indicator, body.turn-theirs .status-line { color: #f6a5a5 !important; background: none; box-shadow: none; }
 
-/* 盤: 木枠のトレーに載せる */
-.board {
-    margin: 18px auto 14px;
-    box-shadow:
-        0 0 0 10px var(--tray),
-        0 0 0 11px var(--tray-edge),
-        0 22px 44px rgba(0, 0, 0, .5);
-    border-radius: 4px;
-}
+/* game_turn.js が足す部品の枠を外す */
+html body.turn-mine .turn-tint { box-shadow: inset 0 0 70px rgba(var(--turn-mine), .14); }
+html body.turn-theirs .turn-tint { box-shadow: inset 0 0 70px rgba(var(--turn-theirs), .11); }
+body .last-move-box { background: none; border: 0; border-bottom: 1px solid var(--border-color); border-radius: 0; padding: 0 0 8px; margin: 0 0 12px; }
+body .last-move-box svg { color: rgb(var(--lm)); }
+body button.haze-toggle { border: 0; background: none; color: var(--text-muted); font-weight: 500; text-decoration: underline; text-underline-offset: 4px; }
 
-/* 持ち駒(将棋) */
-.hand-row { border-radius: 10px; }
-.hand-piece { border-radius: 6px; transition: transform .1s ease; }
-.hand-piece:not(.disabled):hover { transform: translateY(-2px); }
+/* 盤: 飾らない。枠・影・トレーなし */
+.board { margin: 14px auto; box-shadow: none; border-radius: 0; border: 0; }
+
+/* 持ち駒(将棋): 上下の線だけ */
+.hand-row {
+    background: none;
+    border: 0;
+    border-top: 1px solid var(--border-color);
+    border-bottom: 1px solid var(--border-color);
+    border-radius: 0;
+    padding: 6px 0;
+}
+.hand-piece { border-radius: 2px; }
 
 /* メッセージ・結果 */
 .msg, .msg-toast { text-align: center; }
 .msg.error, .msg-toast { color: var(--danger); }
-.result-banner, .winner-banner {
-    background: var(--panel-bg2);
-    border: 1px solid var(--border-color);
-    border-radius: 12px;
-    font-size: 18px;
-    font-weight: 800;
-    padding: 14px;
+.result-banner, .winner-banner, .banner {
+    background: none;
+    border: 0;
+    border-top: 1px solid var(--border-color);
+    border-bottom: 1px solid var(--border-color);
+    border-radius: 0;
+    font-size: 20px;
+    font-weight: 700;
+    padding: 12px 0;
+    text-align: center;
 }
 
 /* 人狼 */
-.card {
-    background: var(--panel-bg);
-    border: 1px solid var(--border-color);
-    border-radius: 16px;
-}
-select {
-    background: var(--bg-color);
-    border: 1px solid var(--border-color);
-    color: var(--text-main);
-    border-radius: 10px;
-    padding: 11px 14px;
-    font-size: 15px;
-}
-select:focus { outline: none; border-color: var(--accent-color); box-shadow: 0 0 0 3px rgba(92, 196, 245, .22); }
 .label { color: var(--text-muted); font-size: 13px; }
-.room-item { background: var(--bg-color); border: 1px solid var(--border-color); border-radius: 10px; }
-.room-item:hover { border-color: var(--text-muted); }
-.phase { font-size: 20px; font-weight: 800; }
-.timer { font-variant-numeric: tabular-nums; font-weight: 800; }
-.pl { background: var(--bg-color); border: 1px solid var(--border-color); border-radius: 10px; }
-.pl.me { border-color: var(--accent-color); }
-.banner {
-    background: var(--panel-bg2);
-    border: 1px solid var(--border-color);
-    border-radius: 12px;
-    font-weight: 800;
+.room-item, .pl {
+    background: none;
+    border: 0;
+    border-bottom: 1px solid var(--border-color);
+    border-radius: 0;
 }
-#log { background: var(--bg-color); border: 1px solid var(--border-color); border-radius: 12px; }
-.sendbar input { border-radius: 10px; }
+.room-item:hover { background: var(--panel-bg); }
+.pl.me { border-bottom-color: var(--accent-color); }
+.phase { font-size: 20px; font-weight: 700; }
+.timer { font-variant-numeric: tabular-nums; font-weight: 700; }
+#log { background: none; border: 0; border-top: 1px solid var(--border-color); border-bottom: 1px solid var(--border-color); border-radius: 0; }
+.sendbar input { border-radius: 0; }
 
-@media (max-width: 500px) {
-    .board {
-        margin: 14px auto 12px;
-        box-shadow: 0 0 0 6px var(--tray), 0 0 0 7px var(--tray-edge), 0 14px 28px rgba(0, 0, 0, .45);
-    }
-    .panel, .game-wrap, .card { border-radius: 12px; }
-    .game-wrap { padding: 14px; }
+/* 観戦チャット: 盤との間に縦線(狭い画面では横線) */
+.game-layout .game-chat {
+    padding-left: 16px;
+    border-left: 1px solid var(--border-color);
 }
+.game-layout .gc-head { padding-bottom: 8px; border-bottom: 1px solid var(--border-color); }
+.game-layout .gc-form { border-top: 1px solid var(--border-color); margin-top: 6px; }
+.game-layout .gc-form input { background: none; border: 0; border-radius: 0; }
+.game-layout .gc-form button { border-radius: 2px; }
+@media (max-width: 860px) {
+    .game-layout .game-chat {
+        padding-left: 0;
+        padding-top: 14px;
+        border-left: 0;
+        border-top: 1px solid var(--border-color);
+    }
+}
+
+/* 観戦一覧: 行の区切り線はそのまま。ホバーは薄く */
+.lg-item:hover { background: var(--panel-bg); }
 
 @media (prefers-reduced-motion: reduce) {
-    button, .hand-piece, .turn-indicator, .status-line { transition: none; }
+    * { transition: none !important; }
 }
