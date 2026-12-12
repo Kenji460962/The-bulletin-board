@@ -328,6 +328,7 @@
     <div class="brand">
         <span class="brand-site">talk-ch</span><span class="brand-slash">/</span><span class="brand-title">管理ダッシュボード</span>
         {% if is_admin %}<a class="warn-chip" id="pause-chip" href="#pause-view" hidden>画像アップロード停止中</a>{% endif %}
+        {% if can_uam %}<a class="warn-chip" id="uam-chip" href="#uam-view" hidden>Under Attackモード中</a>{% endif %}
         {% if staff_role == 'dev' %}<span class="role-chip">開発部</span>{% endif %}
     </div>
     <div class="top-right"><button type="button" class="top-btn" id="refresh">更新</button>
@@ -384,6 +385,12 @@
             <svg class="ic" aria-hidden="true"><use href="#i-cpu"/></svg>
             <span class="tab-label">サーバー状態</span>
         </button>
+        {% if can_uam %}
+        <button type="button" class="view-tab" data-view="uam-view">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3C14.5 5 17 5.8 20 6C20 13 17.500 18.500 12 21C6.500 18.500 4 13 4 6C7 5.800 9.500 5 12 3Z"/></svg>
+            <span class="tab-label">攻撃防御モード</span>
+        </button>
+        {% endif %}
         {% if is_admin %}
         <button type="button" class="view-tab" data-view="pause-view">
             <svg class="ic" aria-hidden="true"><use href="#i-ban"/></svg>
@@ -748,6 +755,19 @@
             <div class="report-meta" id="p-meta"></div>
             <label class="field" style="margin-top:14px"><span>理由(任意・200文字まで)</span><input type="text" id="p-reason" maxlength="200" autocomplete="off"></label>
             <div class="direct-foot"><button type="button" class="btn-danger" id="p-go">画像アップロードを停止する</button></div>
+        </div>
+    </div>
+    {% endif %}
+
+    {% if can_uam %}
+    <div id="uam-view" class="view-panel">
+        <div class="view-head"><h1>Under Attackモード</h1></div>
+        <div class="role-note">CloudflareのUnder Attackモードを切り替えます。ONの間は、サイトを開く全員に数秒の確認画面が出ます。大量アクセスで攻撃されているときだけ使い、収まったらOFFに戻してください。外部の監視サービスやミラーサイトからは接続できなくなります。操作した人と理由は記録されます。</div>
+        <div class="panel direct">
+            <div class="p-state off" id="u-state">確認中…</div>
+            <div class="report-meta" id="u-meta"></div>
+            <label class="field" style="margin-top:14px"><span>理由(任意・200文字まで)</span><input type="text" id="u-reason" maxlength="200" autocomplete="off"></label>
+            <div class="direct-foot"><button type="button" class="btn-danger" id="u-go" disabled>Under AttackモードをONにする</button></div>
         </div>
     </div>
     {% endif %}
@@ -1532,6 +1552,43 @@
             } catch (e) { notify('通信に失敗しました。'); }
             btn.disabled = false;
         });
+    })();
+
+    /* ---- CloudflareのUnder Attackモード ---- */
+    (function() {
+        var chip = document.getElementById('uam-chip'), st = document.getElementById('u-state');
+        if (!chip || !st) return;
+        var on = false, btn = document.getElementById('u-go'), rs = document.getElementById('u-reason'), meta = document.getElementById('u-meta');
+        /* モードON中は、この画面の通信にも確認画面が返ることがある。そのときは読み込み直して確認を通す */
+        async function call(opt) {
+            var res = await fetch('/api/admin/under_attack', opt);
+            if (res.headers.get('cf-mitigated') === 'challenge') { reloadKeepingTab('uam-view', '再読み込みしました。'); throw new Error('challenge'); }
+            return await res.json();
+        }
+        async function load() {
+            try {
+                var d = await call({ cache: 'no-store' });
+                if (!d.success) { st.textContent = d.error || '状態を取得できませんでした'; return; }
+                on = d.on; chip.hidden = !on; btn.disabled = false;
+                st.textContent = on ? 'ON(確認画面を表示中)' : 'OFF(通常どおり)'; st.className = 'p-state ' + (on ? 'on' : 'off');
+                btn.textContent = on ? 'Under AttackモードをOFFにする' : 'Under AttackモードをONにする'; btn.className = on ? 'btn-resolve' : 'btn-danger';
+                meta.textContent = d.updated_at ? ('この画面からの最終操作: ' + (d.updated_by || '不明') + ' が' + (d.last_on ? 'ON' : 'OFF') + '(UTC ' + d.updated_at + ')' + (d.reason ? ' / 理由: ' + d.reason : '')) : '';
+            } catch (e) { st.textContent = '状態を取得できませんでした'; }
+        }
+        chip.addEventListener('click', function(e) { e.preventDefault(); document.querySelector('.view-tab[data-view="uam-view"]').click(); });
+        btn.addEventListener('click', async function() {
+            var want = !on;
+            var r = await ask(want ? 'Under AttackモードをONにします。サイトを開く全員に確認画面が出ます。' : 'Under AttackモードをOFFにします。', { danger: want, ok: want ? 'ONにする' : 'OFFにする' });
+            if (!r) return;
+            btn.disabled = true;
+            try {
+                var d = await call({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: want, reason: rs.value.trim() }) });
+                if (!d.success) notify(d.error || '切り替えに失敗しました。');
+                else { toast(want ? 'ONにしました。' : 'OFFにしました。'); rs.value = ''; }
+            } catch (e) { if (e.message !== 'challenge') notify('通信に失敗しました。'); }
+            await load();
+        });
+        load();
     })();
 
     /* ---- サーバー状態(このタブが開いていて、画面が見えている間だけ取得) ---- */
