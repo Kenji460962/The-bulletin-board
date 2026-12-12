@@ -9769,11 +9769,14 @@ async def api_admin_shadow_release_key(request: Request):
 @app.get('/api/admin/server_stats')
 async def api_admin_server_stats(request: Request):
     """管理画面「サーバー状態」用。ダッシュボードに入れる役職のみ。
-    取得は sysmon 側で数秒キャッシュされるので、何人が開いても実際に読むのは数秒に1回。"""
+    取得は sysmon 側で数秒キャッシュされるので、何人が開いても実際に読むのは数秒に1回。
+    IPアドレスやポートを含む詳細(detail)は admin にだけ返す。"""
     if not can_access_dashboard(request):
         return json_resp({"success": False, "error": "権限がありません。"}, 403)
     try:
         data = await sysmon.collect()
+        if request.session.get('staff_role') == 'admin':
+            data = {**data, 'detail': await sysmon.collect_detail()}
     except Exception as e:
         print(f"サーバー状態の取得エラー: {e}")
         return json_resp({"success": False, "error": "取得に失敗しました。"}, 500)
