@@ -33,6 +33,7 @@ import io
 import shutil
 import struct
 from PIL import Image, ImageOps
+import sysmon           # 管理画面のサーバー状態(CPU・メモリ・ストレージ・温度)。要求時だけ /proc を読む軽量版
 import flood_guard      # 書き込みの行動・内容の監視(連投・コピペ・AI連投・WebSocket接続数)
 import security_guard   # DoS・画像砲対策(巨大リクエスト拒否 / IP別レート制限 / 安全な画像オープン)
 from http_limit import HttpConcurrencyLimit   # 処理中のHTTP数の制限(WebSocketは数えない。待たせてから503)
@@ -146,7 +147,7 @@ _http_client: httpx.AsyncClient | None = None
 D1_QUERY_TIMEOUT = httpx.Timeout(6.0, connect=3.0)   # D1 REST 用の明示タイムアウト(リトライ込みでもnginxの30s以内に収める)
 D1_MAX_RETRIES = 1                                   # 読み取りクエリの再試行回数(最悪2回×6s=12sで打ち切る)
 D1_SLOW_QUERY_MS = float(os.environ.get('SLOW_QUERY_MS', '100'))   # 低速クエリ警告の閾値(ms)。環境変数 SLOW_QUERY_MS で変更可
-_d1_slow_query_total = 0                             # /api/server_stats 表示用カウンタ
+_d1_slow_query_total = 0                             # D1の遅いクエリ件数(今は表示先なし。必要ならログや管理画面で使う)
 
 # ---------------------------------------------------------------------
 # アクセス解析(page_views)書き込みキュー
@@ -6451,45 +6452,6 @@ async def ban_thread_owner(request: Request, thread_id: int):
         return text_resp(f"エラーが発生しました: {e}", 500)
 
 
-@app.get('/api/server_stats')
-async def server_metrics():
-    mem_used, mem_limit = read_cgroup_memory()
-    if mem_used is not None:
-        if mem_limit and mem_limit > 0:
-            memory_percent = round((mem_used / mem_limit) * 100, 1)
-            memory_used_mb = round(mem_used / (1024 * 1024), 1)
-            memory_limit_mb = round(mem_limit / (1024 * 1024), 1)
-        else:
-            memory_percent = 0.0
-            memory_used_mb = round(mem_used / (1024 * 1024), 1)
-            memory_limit_mb = "Unlimited"
-    else:
-        vm = psutil.virtual_memory()
-        memory_percent = vm.percent
-        memory_used_mb = round(vm.used / (1024 * 1024), 1)
-        memory_limit_mb = round(vm.total / (1024 * 1024), 1)
-
-    cpu_percent = read_cgroup_cpu_percent()
-    if cpu_percent is None:
-        cpu_percent = psutil.cpu_percent(interval=None)
-
-    rx_speed, tx_speed = read_network_speed()
-    rx_kbps = round(rx_speed / 1024, 1) if rx_speed is not None else 0.0
-    tx_kbps = round(tx_speed / 1024, 1) if tx_speed is not None else 0.0
-
-    return {
-        "cpu_percent": cpu_percent,
-        "memory_percent": memory_percent,
-        "memory_used_mb": memory_used_mb,
-        "memory_total_mb": memory_limit_mb,
-        "net_rx_kbps": rx_kbps,
-        "net_tx_kbps": tx_kbps,
-        # D1が遅い=504の予兆。この数値が増え続けたらDB側を疑う。
-        "d1_slow_query_total": _d1_slow_query_total,
-        "timestamp": time.time()
-    }
-
-
 # =====================================================================
 # フォロー / DM / ブロック / 通報
 # =====================================================================
@@ -9800,6 +9762,22 @@ async def api_admin_shadow_release_key(request: Request):
     _SHADOW_CACHE.clear()
     print(f"[サイレントBAN個別解除] by={_actor(request)} key={key[:12]}")
     return json_resp({"success": True})
+
+
+@app.get('/api/admin/server_stats')
+async def api_admin_server_stats(request: Request):
+    """管理画面「サーバー状態」用。ダッシュボードに入れる役職のみ。
+    取得は sysmon 側で数秒キャッシュされるので、何人が開いても実際に読むのは数秒に1回。"""
+    if not can_access_dashboard(request):
+        return json_resp({"success": False, "error": "権限がありません。"}, 403)
+    try:
+        data = await sysmon.collect()
+    except Exception as e:
+        print(f"サーバー状態の取得エラー: {e}")
+        return json_resp({"success": False, "error": "取得に失敗しました。"}, 500)
+    resp = json_resp({"success": True, **data})
+    resp.headers['Cache-Control'] = 'no-store'
+    return resp
 
 
 @app.get('/api/admin/dm_image_pause')
