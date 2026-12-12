@@ -547,8 +547,18 @@ def linkify(text: str) -> Markup:
 templates.env.filters['linkify'] = linkify
 
 
+class NoCacheStaticFiles(StaticFiles):
+    """CSS/JS は使う前に必ずサーバーへ確認させる(ファイル差し替えがすぐ反映される。変更なしなら 304 で再送なし)。
+    画像など CSS/JS 以外は今までどおりキャッシュされる。"""
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        if path.endswith((".css", ".js")):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 if os.path.isdir("static"):
-    app.mount("/static", StaticFiles(directory="static"), name="static")
+    app.mount("/static", NoCacheStaticFiles(directory="static"), name="static")
 
 _WEAK_SECRET_KEYS = {'', 'super_secret_bbs_key_12345', 'change-me', 'changeme', 'secret'}
 FLASK_SECRET_KEY = os.environ.get('FLASK_SECRET_KEY', '').strip()
