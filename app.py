@@ -56,6 +56,9 @@ app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)   # 全ルート�
 
 templates = Jinja2Templates(directory="templates")
 templates.env.auto_reload = False
+# game_ui.css / game_turn.js を {% include %} でページに埋め込むため、static/ も探す(置き場所は static/ のまま)
+from jinja2 import ChoiceLoader, FileSystemLoader
+templates.env.loader = ChoiceLoader([FileSystemLoader("templates"), FileSystemLoader("static")])
 
 # =========================
 # 画像置き場(SATA SSD / S3互換)の点検と空き容量の見張り
