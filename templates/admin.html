@@ -37,16 +37,16 @@
     .topbar {
         position: sticky; top: 0; z-index: 30; height: 52px; padding: 0 20px;
         display: flex; align-items: center; justify-content: space-between; gap: 12px;
-        background: rgba(14,15,16,.88); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+        background: var(--bg);
         border-bottom: 1px solid var(--line);
     }
     .brand { display: flex; align-items: center; gap: 10px; min-width: 0; font-feature-settings: "palt"; }
     .brand-title { font-size: 14.5px; font-weight: 700; letter-spacing: .01em; }
-    .brand-site { font-family: var(--mono); font-size: 12.5px; color: var(--faint); }
+    .brand-site { font-size: 13px; color: var(--faint); }
     .brand-slash { color: var(--line); font-size: 15px; }
-    .role-chip { font-size: 11.5px; font-weight: 700; color: var(--accent-2); background: rgba(126,166,217,.14); padding: 2px 9px; border-radius: 5px; }
-    .back { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); text-decoration: none; font-size: 13px; padding: 6px 11px; border-radius: 7px; white-space: nowrap; }
-    .back:hover { color: var(--text); background: rgba(255,255,255,.05); }
+    .role-chip { font-size: 12px; color: var(--muted); }
+    .back { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); text-decoration: none; font-size: 13px; padding: 6px 4px; white-space: nowrap; }
+    .back:hover { color: var(--text); }
 
     /* ---- レイアウト ---- */
     .shell { max-width: 1180px; margin: 0 auto; padding: 26px 20px 72px; display: grid; grid-template-columns: 224px minmax(0, 1fr); gap: 40px; align-items: start; }
@@ -56,77 +56,73 @@
     .view-tabs { position: sticky; top: 76px; display: flex; flex-direction: column; gap: 1px; }
     .view-tab, .view-link {
         position: relative; display: flex; align-items: center; gap: 12px; width: 100%;
-        padding: 8px 12px; border: 0; border-radius: 7px; background: transparent;
+        padding: 7px 10px; border: 0; border-radius: 4px; background: transparent;
         color: var(--muted); font: inherit; font-size: 13px; font-weight: 500; text-align: left; text-decoration: none; cursor: pointer;
-        font-feature-settings: "palt"; transition: color .15s, background .15s;
+        font-feature-settings: "palt"; 
     }
     .view-tab:hover, .view-link:hover { color: var(--text); background: rgba(255,255,255,.04); }
-    .view-tab.active { color: var(--text); background: var(--raised); }
-    .view-tab.active::before { content: ""; position: absolute; left: 0; top: 9px; bottom: 9px; width: 2px; border-radius: 2px; background: var(--accent); }
-    .nav-label { padding: 20px 12px 6px; font-size: 10.5px; font-weight: 700; letter-spacing: .1em; color: var(--faint); }
+    .view-tab.active { color: var(--text); background: var(--raised); font-weight: 700; }
+
+    .nav-label { padding: 20px 10px 4px; font-size: 11.5px; color: var(--faint); }
     .nav-label:first-child { padding-top: 0; }
-    .view-tab.active .ic { color: var(--accent); }
+
     .tab-label { flex: 1; min-width: 0; }
-    .count { min-width: 22px; padding: 0 7px; border-radius: 6px; background: rgba(255,255,255,.07); color: var(--muted); font-size: 11.5px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
-    .count.alert { background: rgba(229,100,95,.16); color: var(--danger); }
+    .count { color: var(--faint); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
+    .count.alert { color: var(--danger); font-weight: 700; }
     .nav-sep { height: 1px; background: var(--line); margin: 10px 4px; }
 
     .view-panel { display: none; }
-    .view-panel.active { display: block; animation: show .2s ease; }
-    @keyframes show { from { opacity: 0; } to { opacity: 1; } }
+    .view-panel.active { display: block; }
 
     .view-head { display: flex; align-items: center; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; margin-bottom: 18px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
     .view-head h1 { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: .01em; font-feature-settings: "palt"; }
     .role-note { font-size: 12.5px; line-height: 1.8; color: var(--muted); margin: 0 0 18px; max-width: 68ch; }
 
     /* ---- 状態タブ ---- */
-    .tabs { display: inline-flex; gap: 2px; padding: 3px; background: var(--surface); border: 1px solid var(--line); border-radius: 9px; }
-    .tab { padding: 5px 14px; border-radius: 6px; font-size: 13px; font-weight: 500; color: var(--muted); text-decoration: none; }
+    .tabs { display: inline-flex; gap: 18px; }
+    .tab { padding: 2px 0; font-size: 13px; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; }
     .tab:hover { color: var(--text); }
-    .tab.active { background: var(--raised); color: var(--text); font-weight: 700; box-shadow: inset 0 0 0 1px var(--line); }
+    .tab.active { color: var(--text); font-weight: 700; border-bottom-color: var(--text); }
 
-    /* ---- カード ---- */
-    .report { position: relative; overflow: hidden; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 18px 14px 20px; margin-bottom: 10px; }
-    .report::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--faint); }
-    .report.st-open::before, .report.st-pending::before, .report.st-hold::before { background: var(--amber); }
-    .report.st-resolved::before, .report.st-approved::before { background: var(--ok); }
-    .report.st-rejected::before { background: var(--line); }
-    .report-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
-    .badge { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 700; padding: 2px 9px; border-radius: 5px; background: rgba(229,100,95,.13); color: var(--danger); }
-    .badge.type { background: rgba(126,166,217,.11); color: var(--accent); }
-    .badge.status-pending, .badge.hidden-flag { background: rgba(224,168,74,.14); color: var(--amber); }
-    .badge.status-approved { background: rgba(98,192,138,.14); color: var(--ok); }
-    .badge.status-rejected { background: rgba(154,159,165,.15); color: var(--muted); }
+    /* ---- 一覧の行 ---- */
+    .report { padding: 18px 0 20px; border-bottom: 1px solid var(--line); }
+
+    .report-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
+    .badge { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; color: var(--danger); }
+    .badge.type { color: var(--muted); font-weight: 400; }
+    .badge.status-pending, .badge.hidden-flag { color: var(--amber); }
+    .badge.status-approved { color: var(--ok); }
+    .badge.status-rejected { color: var(--muted); }
     .report-time { margin-left: auto; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
     .report-target { font-size: 14px; font-weight: 500; margin-bottom: 6px; }
-    .report-detail { font-size: 13.5px; line-height: 1.8; background: var(--bg); border: 1px solid var(--line-soft); border-radius: 7px; padding: 9px 13px; margin: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .report-detail { font-size: 15px; line-height: 1.8; margin: 4px 0 10px; max-width: 68ch; white-space: pre-wrap; overflow-wrap: anywhere; }
     .report-meta { font-size: 12px; color: var(--muted); }
     .report-meta + .report-meta { margin-top: 2px; }
     .gap-s { margin-bottom: 4px; }
     .link-muted { color: var(--muted); }
-    .thumb { display: block; max-height: 90px; max-width: 160px; border-radius: 9px; border: 1px solid var(--line); object-fit: cover; margin: 4px 0 8px; }
+    .thumb { display: block; max-height: 90px; max-width: 160px; border-radius: 4px; object-fit: cover; margin: 4px 0 8px; }
 
     /* ---- ボタン ---- */
     :where(.report-actions button, .mod-box button, .direct button) {
-        display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 14px;
-        border: 1px solid transparent; border-radius: 7px; font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer;
-        transition: background .15s, color .15s, border-color .15s, filter .15s;
+        display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px;
+        border: 1px solid transparent; border-radius: 4px; font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer;
+        
     }
     .report-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
-    .btn-resolve { background: var(--ok); color: #05190f; }
-    .btn-reopen { background: var(--accent); color: #04121c; }
-    .btn-resolve:hover, .btn-reopen:hover { filter: brightness(1.1); }
-    .btn-reject { background: transparent; color: var(--muted); border-color: var(--line); }
-    .btn-reject:hover { color: var(--text); border-color: var(--faint); }
-    .btn-danger { background: rgba(229,100,95,.10); color: var(--danger); border-color: rgba(229,100,95,.5); }
+    .btn-resolve, .btn-reopen { background: transparent; color: var(--text); border-color: var(--faint); }
+
+    .btn-resolve:hover, .btn-reopen:hover { background: var(--raised); border-color: var(--muted); }
+    .btn-reject { background: transparent; color: var(--muted); }
+    .btn-reject:hover { color: var(--text); background: var(--raised); }
+    .btn-danger { background: transparent; color: var(--danger); border-color: rgba(229,100,95,.5); }
     .btn-danger:hover { background: var(--danger); color: #fff; }
     .report-actions button:disabled, .mod-box button:disabled, .direct button:disabled { opacity: .45; cursor: not-allowed; }
 
     /* ---- 対応メニュー ---- */
-    .mod-box { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 14px; padding: 10px; background: var(--bg); border: 1px solid var(--line-soft); border-radius: 8px; }
+    .mod-box { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
     .mod-box select, .mod-box input, .direct select, .direct input {
         height: 34px; background: var(--surface); color: var(--text); border: 1px solid var(--line);
-        border-radius: 7px; padding: 0 11px; font: inherit; font-size: 12.5px; max-width: 100%;
+        border-radius: 4px; padding: 0 11px; font: inherit; font-size: 12.5px; max-width: 100%;
     }
     .mod-box select, .direct select {
         appearance: none; -webkit-appearance: none; padding-right: 32px;
@@ -138,14 +134,15 @@
     .mod-sent { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--ok); }
 
     /* ---- アクセス解析 ---- */
-    .summary-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 16px; }
-    .summary-card { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 4px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
+    .summary-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px; margin-bottom: 8px; }
+    .summary-card { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 4px 12px; padding: 4px 0 12px; }
     .summary-card .label { grid-column: 1 / -1; font-size: 12.5px; color: var(--muted); }
     .summary-card .value { font-size: 32px; line-height: 1.1; font-weight: 600; font-variant-numeric: tabular-nums; }
     .spark { width: 120px; height: 36px; }
     .spark.pv { color: var(--accent); } .spark.uq { color: #b3b7bc; }
 
-    .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; margin-bottom: 16px; }
+    .panel { padding: 20px 0 4px; margin-bottom: 20px; border-top: 1px solid var(--line); }
+    .view-head + .panel, .role-note + .panel { border-top: 0; padding-top: 0; }
     .panel h2 { margin: 0 0 14px; font-size: 14.5px; font-weight: 700; font-feature-settings: "palt"; }
     .panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
     .panel-head h2 { margin: 0; }
@@ -156,23 +153,23 @@
 
     .bar-row { display: flex; align-items: center; gap: 12px; font-size: 12.5px; margin-bottom: 10px; }
     .bar-row .bar-label { width: 140px; flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .bar-row .bar-track { flex: 1; height: 8px; background: var(--bg); border-radius: 999px; overflow: hidden; }
-    .bar-row .bar-fill { display: block; height: 100%; background: var(--flow); border-radius: 999px; }
+    .bar-row .bar-track { flex: 1; height: 8px; background: var(--bg); border-radius: 0; overflow: hidden; }
+    .bar-row .bar-fill { display: block; height: 100%; background: var(--flow); border-radius: 0; }
     .bar-row .bar-value { width: 84px; text-align: right; color: var(--muted); flex-shrink: 0; font-variant-numeric: tabular-nums; }
 
     .rank-list { list-style: none; margin: 0; padding: 0; }
     .rank-list li { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line-soft); font-size: 13.5px; }
     .rank-list li:last-child { border-bottom: 0; }
     .rank-num { width: 22px; font-weight: 700; color: var(--faint); flex-shrink: 0; font-variant-numeric: tabular-nums; }
-    .rank-list li:nth-child(-n+3) .rank-num { color: var(--accent); }
+
     .rank-list a { flex: 1; color: var(--text); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .rank-list a:hover { color: var(--accent); }
     .rank-views { flex-shrink: 0; font-size: 12px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
 
-    .empty-state { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 44px 0; color: var(--faint); font-size: 13px; }
-    .panel .empty-state { padding: 24px 0; }
+    .empty-state { padding: 28px 0; color: var(--faint); font-size: 13px; }
+    .panel .empty-state { padding: 4px 0 12px; }
 
-    .cols-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .cols-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
     .cols-2 .panel { margin-bottom: 0; }
 
     /* ---- 直接対応 ---- */
@@ -193,10 +190,10 @@
     /* ---- モバイル ---- */
     @media (max-width: 860px) {
         .shell { grid-template-columns: 1fr; gap: 18px; padding-top: 14px; }
-        .view-tabs { position: sticky; top: 52px; z-index: 20; flex-direction: row; gap: 4px; overflow-x: auto; margin: 0 -20px; padding: 8px 20px; background: rgba(14,15,16,.92); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); scrollbar-width: none; }
+        .view-tabs { position: sticky; top: 52px; z-index: 20; flex-direction: row; gap: 4px; overflow-x: auto; margin: 0 -20px; padding: 8px 20px; background: var(--bg); border-bottom: 1px solid var(--line); scrollbar-width: none; }
         .view-tabs::-webkit-scrollbar { display: none; }
         .view-tab, .view-link { width: auto; flex: 0 0 auto; padding: 8px 12px; white-space: nowrap; }
-        .view-tab.active::before { left: 12px; right: 12px; top: auto; bottom: 0; width: auto; height: 3px; border-radius: 3px 3px 0 0; }
+        .view-tab.active { background: transparent; box-shadow: inset 0 -2px 0 var(--text); border-radius: 0; }
         .tab-label { flex: 0 0 auto; }
         .nav-label { display: none; }
         .nav-sep { width: 1px; height: auto; margin: 6px 4px; flex: 0 0 1px; }
@@ -210,41 +207,42 @@
     }
     @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 
-    .list-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+    .list-wrap { overflow-x: auto; }
     .list-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-    .list-table th { text-align: left; font-weight: 700; color: var(--muted); padding: 10px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
-    .list-table td { padding: 9px 12px; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+    .list-table th { text-align: left; font-weight: 700; color: var(--muted); padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
+    .list-table td { padding: 9px 12px 9px 0; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
     .list-table tr:last-child td { border-bottom: none; }
     .list-table .mono { font-family: var(--mono); font-size: 11.5px; color: var(--muted); word-break: break-all; }
     .list-table .reason { color: var(--muted); word-break: break-all; max-width: 320px; }
     .list-table .nowrap { white-space: nowrap; }
+    .sys-table td { white-space: nowrap; font-variant-numeric: tabular-nums; }
 
     /* ---- 操作性の追加 ---- */
     .top-right{display:flex;align-items:center;gap:6px}
-    .top-btn{height:32px;padding:0 12px;border:1px solid var(--line);border-radius:7px;background:transparent;color:var(--muted);font:inherit;font-size:13px;cursor:pointer}
+    .top-btn{height:32px;padding:0 12px;border:1px solid var(--line);border-radius:4px;background:transparent;color:var(--muted);font:inherit;font-size:13px;cursor:pointer}
     .top-btn:hover{color:var(--text);border-color:var(--faint)}
-    .warn-chip{font-size:11.5px;font-weight:700;color:#fff;background:var(--danger);padding:2px 9px;border-radius:5px;text-decoration:none}
+    .warn-chip{font-size:12px;font-weight:700;color:var(--danger)}
     .toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
-    .filter-in{height:36px;flex:1 1 220px;min-width:0;background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:7px;padding:0 12px;font:inherit;font-size:13px}
-    .chips{display:flex;gap:4px;flex-wrap:wrap}
-    .chip{height:30px;padding:0 12px;border-radius:6px;border:1px solid var(--line);background:transparent;color:var(--muted);font:inherit;font-size:12.5px;cursor:pointer}
-    .chip.active{background:var(--raised);color:var(--text);border-color:var(--faint)}
+    .filter-in{height:34px;flex:1 1 220px;min-width:0;background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:4px;padding:0 10px;font:inherit;font-size:13px}
+    .chips{display:flex;gap:14px;flex-wrap:wrap}
+    .chip{height:30px;padding:0;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--muted);font:inherit;font-size:12.5px;cursor:pointer}
+    .chip.active{color:var(--text);font-weight:700;border-bottom-color:var(--text)}
     .pick-all{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted)}
     .pick{width:16px;height:16px;accent-color:var(--accent);margin:0 4px 0 0}
-    .bulk{position:sticky;top:60px;z-index:15;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 12px;margin-bottom:12px;background:var(--raised);border:1px solid var(--line);border-radius:8px}
-    .bulk button{height:34px;padding:0 14px;border:1px solid transparent;border-radius:7px;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer}
-    .badge.dup{background:rgba(224,168,74,.14);color:var(--amber)}
+    .bulk{position:sticky;top:52px;z-index:15;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 0;background:var(--bg);border-bottom:1px solid var(--line)}
+    .bulk button{height:34px;padding:0 14px;border:1px solid transparent;border-radius:4px;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer}
+    .badge.dup{color:var(--amber)}
     .p-state{font-size:20px;font-weight:700;margin-bottom:6px}.p-state.on{color:var(--danger)}.p-state.off{color:var(--ok)}
-    .preview{grid-column:1/-1;font-size:13px;padding:10px 12px;background:var(--bg);border:1px solid var(--line-soft);border-radius:10px}
+    .preview{grid-column:1/-1;font-size:13px;margin-top:16px}
     #toasts{position:fixed;right:16px;bottom:16px;z-index:100;display:flex;flex-direction:column;gap:8px;max-width:calc(100vw - 32px)}
-    .toast{padding:10px 14px;border-radius:10px;background:var(--raised);border:1px solid var(--line);font-size:13px;box-shadow:0 6px 24px rgba(0,0,0,.4)}
+    .toast{padding:10px 14px;border-radius:4px;background:var(--raised);border:1px solid var(--line);font-size:13px}
     .toast.err{border-color:var(--danger);color:#ffd6d4}.toast.ok{border-color:var(--ok)}
     .modal-bg{position:fixed;inset:0;z-index:90;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:16px}
-    .modal{width:100%;max-width:440px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:20px}
+    .modal{width:100%;max-width:440px;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:20px}
     .modal p{margin:0 0 14px;white-space:pre-line;line-height:1.8}
-    .modal input{width:100%;height:38px;margin-bottom:14px;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:9px;padding:0 11px;font:inherit}
+    .modal input{width:100%;height:38px;margin-bottom:14px;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:4px;padding:0 11px;font:inherit}
     .modal-row{display:flex;justify-content:flex-end;gap:8px}
-    .modal-row button{height:38px;padding:0 16px;border:1px solid transparent;border-radius:10px;font:inherit;font-weight:700;cursor:pointer}
+    .modal-row button{height:38px;padding:0 16px;border:1px solid transparent;border-radius:4px;font:inherit;font-weight:700;cursor:pointer}
     @media (max-width:640px){.report-actions button,.mod-box button,.direct button,.mod-box select,.mod-box input{height:42px}.bulk{top:108px}}
 
     /* ---- サーバー状態 ---- */
@@ -252,14 +250,14 @@
     .sys-updated { font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
     .sel {
         height: 32px; padding: 0 30px 0 11px; background: var(--surface); color: var(--text); border: 1px solid var(--line);
-        border-radius: 7px; font: inherit; font-size: 12.5px; appearance: none; -webkit-appearance: none;
+        border-radius: 4px; font: inherit; font-size: 12.5px; appearance: none; -webkit-appearance: none;
         background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8' fill='none' stroke='%2392979b' stroke-width='1.6' stroke-linecap='round'><path d='M1.5 1.5c1.6 1.8 3 3.4 4.5 5 1.5-1.6 2.9-3.2 4.5-5'/></svg>");
         background-repeat: no-repeat; background-position: right 10px center;
     }
-    .sys-err { display: none; margin: 0 0 12px; padding: 9px 13px; border: 1px solid rgba(229,100,95,.5); border-radius: 8px; background: rgba(229,100,95,.08); color: #ffd6d4; font-size: 12.5px; }
+    .sys-err { display: none; margin: 0 0 12px; color: var(--danger); font-size: 12.5px; }
     .sys-err.on { display: block; }
-    .gauges { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
-    .gauge { display: flex; flex-direction: column; gap: 9px; min-width: 0; padding: 14px 16px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+    .gauges { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; margin-bottom: 20px; }
+    .gauge { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
     .gauge-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
     .gauge-label { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); }
     .gauge-state { font-size: 11px; font-weight: 700; color: var(--ok); white-space: nowrap; }
@@ -267,8 +265,8 @@
     .gauge-value { font-size: 30px; line-height: 1.05; font-weight: 600; font-variant-numeric: tabular-nums; }
     .gauge-value small { margin-left: 3px; font-size: 14px; font-weight: 500; color: var(--muted); }
     .gauge.na .gauge-value { color: var(--faint); }
-    .meter { height: 5px; border-radius: 3px; background: var(--bg); overflow: hidden; }
-    .meter > i { display: block; width: 0; height: 100%; border-radius: 3px; background: var(--ok); transition: width .5s ease, background-color .2s; }
+    .meter { height: 3px; background: var(--line); overflow: hidden; }
+    .meter > i { display: block; width: 0; height: 100%; background: var(--ok); transition: width .5s ease, background-color .2s; }
     .gauge.warn .meter > i { background: var(--amber); } .gauge.crit .meter > i { background: var(--danger); } .gauge.na .meter > i { background: var(--line); }
     .gauge-sub { min-height: 1.6em; font-size: 12px; line-height: 1.6; color: var(--muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
     .gauge-spark { display: block; width: 100%; height: 28px; color: var(--faint); }
@@ -296,14 +294,9 @@
         <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 4v14.500c0 .8.700 1.500 1.500 1.500H20"/><path d="M7.500 15.200c2-.3 2.700-5.200 4.700-5.400s2.700 3 4.700 2.800c1.400-.1 2.300-2.600 3.300-5.100"/></symbol>
         <symbol id="i-db" viewBox="0 0 24 24"><path d="M4.500 6.200c0-1.500 3.400-2.700 7.500-2.700s7.500 1.200 7.500 2.700-3.400 2.700-7.500 2.700-7.500-1.200-7.500-2.700z"/><path d="M4.500 6.200v11.600c0 1.500 3.400 2.700 7.500 2.700s7.500-1.200 7.500-2.700V6.200"/><path d="M4.500 12c0 1.500 3.400 2.700 7.500 2.700s7.500-1.200 7.500-2.700"/></symbol>
         <symbol id="i-back" viewBox="0 0 24 24"><path d="M20 12H5"/><path d="M11 5.500c-1.200 2.600-3.600 4.800-6 6.500 2.400 1.700 4.800 3.900 6 6.500"/></symbol>
-        <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4.500 12h14"/><path d="M13.500 5.800c1.200 2.500 3.200 4.500 5.500 6.200-2.300 1.700-4.300 3.700-5.500 6.200"/></symbol>
         <symbol id="i-check" viewBox="0 0 24 24"><path d="M4.500 12.800c2 1.100 3.400 2.700 4.600 5.200C11 12.600 14.500 7.800 19.500 5.500"/></symbol>
-        <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6c4 4 8 8 12 12"/><path d="M18 6c-4 4-8 8-12 12"/></symbol>
-        <symbol id="i-restore" viewBox="0 0 24 24"><path d="M4.800 12.500c0 4 3.200 7 7.200 7s7.200-3.100 7.200-7.200S16 5 12 5c-2.600 0-4.600 1.200-6 3.200"/><path d="M5.200 4v4.500c0 .3.200.5.500.5h4.300"/></symbol>
-        <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.500 7h15"/><path d="M9.500 7V5.200c0-.7.500-1.200 1.200-1.200h2.600c.7 0 1.200.5 1.200 1.200V7"/><path d="M6.500 7l.8 11.200c.1 1 .9 1.800 1.900 1.800h5.600c1 0 1.800-.8 1.900-1.800L17.500 7"/><path d="M10 11v5.500"/><path d="M14 11v5.500"/></symbol>
         <symbol id="i-target" viewBox="0 0 24 24"><path d="M12 4.500c4.100 0 7.500 3.400 7.500 7.500s-3.400 7.500-7.500 7.500S4.500 16.100 4.500 12 7.900 4.500 12 4.500z"/><path d="M12 9.300c1.500 0 2.700 1.200 2.700 2.700s-1.200 2.700-2.700 2.700-2.700-1.200-2.700-2.700S10.500 9.300 12 9.300z"/><path d="M12 2.500v3M12 18.500v3M2.500 12h3M18.500 12h3"/></symbol>
         <symbol id="i-cpu" viewBox="0 0 24 24"><path d="M7.500 6.500h9c.6 0 1 .4 1 1v9c0 .6-.4 1-1 1h-9c-.6 0-1-.4-1-1v-9c0-.6.4-1 1-1z"/><path d="M9.800 9.800h4.400v4.400H9.800z"/><path d="M9.500 3v3.500M14.500 3v3.500M9.500 17.500V21M14.500 17.500V21M3 9.500h3.500M3 14.500h3.500M17.500 9.500H21M17.500 14.500H21"/></symbol>
-        <symbol id="i-calm" viewBox="0 0 24 24"><path d="M12 3.500c4.700 0 8.500 3.800 8.500 8.500s-3.800 8.500-8.500 8.500S3.500 16.700 3.500 12 7.300 3.500 12 3.500z"/><path d="M8 12.400c1.300.8 2.200 1.800 3 3.200 1.100-2.800 2.800-5 5-6.600"/></symbol>
     </defs>
 </svg>
 
@@ -484,10 +477,10 @@
 
                 <div class="report-actions">
                     {% if r.status == 'open' %}
-                    <button type="button" class="btn-resolve" data-id="{{ r.id }}" data-status="resolved"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>対応済みにする</button>
-                    <button type="button" class="btn-reject" data-id="{{ r.id }}" data-status="rejected"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-x"/></svg>却下</button>
+                    <button type="button" class="btn-resolve" data-id="{{ r.id }}" data-status="resolved">対応済みにする</button>
+                    <button type="button" class="btn-reject" data-id="{{ r.id }}" data-status="rejected">却下</button>
                     {% else %}
-                    <button type="button" class="btn-reopen" data-id="{{ r.id }}" data-status="open"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-restore"/></svg>未対応に戻す</button>
+                    <button type="button" class="btn-reopen" data-id="{{ r.id }}" data-status="open">未対応に戻す</button>
                     {% endif %}
                 </div>
 
@@ -495,7 +488,7 @@
                 {% if (mt == 'reply' and r.reply_thread_id) or mt in ['thread', 'user', 'dm'] %}
                 {% set who = {'reply': '投稿者', 'thread': 'スレ主', 'user': 'アカウント', 'dm': 'アカウント'}[mt] %}
                 <div class="mod-box" data-report="{{ r.id }}" data-type="{{ mt }}" data-target="{{ r.target_id }}">
-                    {% if mt == 'reply' and r.reply_hidden %}<span class="badge hidden-flag"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-eyeoff"/></svg>非表示中</span>{% endif %}
+                    {% if mt == 'reply' and r.reply_hidden %}<span class="badge hidden-flag">非表示中</span>{% endif %}
                     <select class="mod-action" aria-label="対応の種類">
                         {% if mt == 'reply' and not r.reply_hidden %}<option value="hide">コメントを非表示にする</option>{% endif %}
                         {% if mt == 'reply' and r.reply_hidden and can_moderate %}<option value="restore">非表示を解除（復元）</option>{% endif %}
@@ -508,13 +501,13 @@
                         <option value="7">7日</option><option value="14">14日</option><option value="30">30日</option>
                     </select>
                     {% if not can_moderate %}<input type="text" class="mod-note" maxlength="300" placeholder="推薦の理由・メモ（任意）">{% endif %}
-                    <button type="button" class="btn-danger mod-go">{{ '実行' if can_moderate else '送信' }}<svg class="ic ic-sm" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+                    <button type="button" class="btn-danger mod-go">{{ '実行' if can_moderate else '送信' }}</button>
                 </div>
                 {% endif %}
             </div>
             {% endfor %}
         {% else %}
-            <div class="empty-state"><svg class="ic ic-lg" aria-hidden="true"><use href="#i-calm"/></svg>該当する通報はありません。</div>
+            <div class="empty-state">該当する通報はありません。</div>
         {% endif %}
     </div>
 
@@ -563,7 +556,7 @@
             </div>
             <div id="d-preview" class="preview" hidden></div>
             <div class="direct-foot">
-                <button type="button" class="btn-danger" id="d-go">{{ '実行' if can_moderate else '送信' }}<svg class="ic ic-sm" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+                <button type="button" class="btn-danger" id="d-go">{{ '実行' if can_moderate else '送信' }}</button>
                 <div id="d-result" class="mod-result" role="status"></div>
             </div>
         </div>
@@ -596,14 +589,14 @@
                 {% endif %}
                 {% if p.status == 'pending' and can_moderate %}
                 <div class="report-actions">
-                    <button type="button" class="btn-danger" data-decide="approve" data-id="{{ p.id }}"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>承認して実行</button>
-                    <button type="button" class="btn-reject" data-decide="reject" data-id="{{ p.id }}"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-x"/></svg>却下</button>
+                    <button type="button" class="btn-danger" data-decide="approve" data-id="{{ p.id }}">承認して実行</button>
+                    <button type="button" class="btn-reject" data-decide="reject" data-id="{{ p.id }}">却下</button>
                 </div>
                 {% endif %}
             </div>
             {% endfor %}
         {% else %}
-            <div class="empty-state"><svg class="ic ic-lg" aria-hidden="true"><use href="#i-calm"/></svg>推薦はまだありません。</div>
+            <div class="empty-state">推薦はまだありません。</div>
         {% endif %}
     </div>
 
@@ -626,14 +619,14 @@
                     <td class="reason">{{ b.reason }}</td>
                     <td class="nowrap">{{ b.banned_at }}</td>
                     <td class="nowrap">{{ b.expires_at }}</td>
-                    <td class="nowrap"><button type="button" class="btn-resolve" data-rel-shadow="{{ b.key }}"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-restore"/></svg>解除</button></td>
+                    <td class="nowrap"><button type="button" class="btn-resolve" data-rel-shadow="{{ b.key }}">解除</button></td>
                 </tr>
                 {% endfor %}
                 </tbody>
             </table>
         </div>
         {% else %}
-        <div class="empty-state"><svg class="ic ic-lg" aria-hidden="true"><use href="#i-calm"/></svg>有効なサイレントBANはありません。</div>
+        <div class="empty-state">有効なサイレントBANはありません。</div>
         {% endif %}
     </div>
 
@@ -654,14 +647,14 @@
                     <td class="mono">{{ b.ident }}</td>
                     <td class="reason">{{ b.reason }}</td>
                     <td class="nowrap">{{ b.banned_at or '-' }}</td>
-                    <td class="nowrap"><button type="button" class="btn-resolve" data-rel-ban="{{ b.rk }}" data-k1="{{ b.k1 }}" data-k2="{{ b.k2 }}"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-restore"/></svg>解除</button></td>
+                    <td class="nowrap"><button type="button" class="btn-resolve" data-rel-ban="{{ b.rk }}" data-k1="{{ b.k1 }}" data-k2="{{ b.k2 }}">解除</button></td>
                 </tr>
                 {% endfor %}
                 </tbody>
             </table>
         </div>
         {% else %}
-        <div class="empty-state"><svg class="ic ic-lg" aria-hidden="true"><use href="#i-calm"/></svg>BANされている人はいません。</div>
+        <div class="empty-state">BANされている人はいません。</div>
         {% endif %}
     </div>
 
@@ -673,7 +666,7 @@
             {% for g in dev_shadows %}
             <div class="report st-hold" data-shadow-card>
                 <div class="report-head">
-                    <span class="badge status-pending"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-mute"/></svg>サイレントBAN（{{ g.days }}日）</span>
+                    <span class="badge status-pending">サイレントBAN（{{ g.days }}日）</span>
                     <span class="report-time">{{ g.banned_at }} 〜 {{ g.expires_at }}</span>
                 </div>
                 <div class="report-target">
@@ -683,12 +676,12 @@
                 {% if g.target_excerpt %}<div class="report-detail">{{ g.target_excerpt }}</div>{% endif %}
                 <div class="report-meta">かけた人: {{ g.by }} ／ BAN対象の識別子: {{ g.key_summary }}</div>
                 <div class="report-actions">
-                    <button type="button" class="btn-resolve" data-release="{{ g.group }}"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-restore"/></svg>解除する</button>
+                    <button type="button" class="btn-resolve" data-release="{{ g.group }}">解除する</button>
                 </div>
             </div>
             {% endfor %}
         {% else %}
-            <div class="empty-state"><svg class="ic ic-lg" aria-hidden="true"><use href="#i-calm"/></svg>開発部がかけた有効なサイレントBANはありません。</div>
+            <div class="empty-state">開発部がかけた有効なサイレントBANはありません。</div>
         {% endif %}
     </div>
 
@@ -700,7 +693,7 @@
             {% for h in hidden_list %}
             <div class="report st-hold" id="hidden-{{ h.reply_id }}">
                 <div class="report-head">
-                    <span class="badge hidden-flag"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-eyeoff"/></svg>非表示</span>
+                    <span class="badge hidden-flag">非表示</span>
                     <span class="report-time">{{ h.hidden_at }}</span>
                 </div>
                 <div class="report-target">
@@ -711,13 +704,13 @@
                 {% if h.image_url %}<div class="report-meta">画像あり: <a href="{{ h.image_url }}" target="_blank">開く</a></div>{% endif %}
                 <div class="report-meta">非表示にした人: {{ h.hidden_by or '不明' }}</div>
                 <div class="report-actions">
-                    <button type="button" class="btn-resolve" data-hidden="restore" data-id="{{ h.reply_id }}"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-restore"/></svg>復元する</button>
-                    <button type="button" class="btn-danger" data-hidden="delete" data-id="{{ h.reply_id }}"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-trash"/></svg>完全に削除</button>
+                    <button type="button" class="btn-resolve" data-hidden="restore" data-id="{{ h.reply_id }}">復元する</button>
+                    <button type="button" class="btn-danger" data-hidden="delete" data-id="{{ h.reply_id }}">完全に削除</button>
                 </div>
             </div>
             {% endfor %}
         {% else %}
-            <div class="empty-state"><svg class="ic ic-lg" aria-hidden="true"><use href="#i-calm"/></svg>非表示中のコメントはありません。</div>
+            <div class="empty-state">非表示中のコメントはありません。</div>
         {% endif %}
     </div>
     {% endif %}
@@ -750,7 +743,7 @@
                 <button type="button" class="top-btn" id="sys-now">今すぐ更新</button>
             </div>
         </div>
-        <div class="role-note">このタブを開いている間だけ取得します（別のタブへ移る・画面を閉じると止まります）。サーバー側は /proc などの小さなファイルを読むだけで、結果は数秒間使い回すため、何人開いても負荷はほとんど増えません。</div>
+        <div class="role-note">このタブを開いている間だけ取得します（別のタブへ移る・画面を閉じると止まります）。サーバー側は /proc などの小さなファイルを読むだけで、結果は数秒間使い回します。{% if is_admin %}下の詳細（IPアドレス・ポート・プロセスなど）は管理者にだけ表示されます。{% endif %}</div>
         <div class="sys-err" id="sys-err" role="alert"></div>
         <div class="gauges">
             <div class="gauge" id="g-cpu">
@@ -786,7 +779,7 @@
             <h2>詳細</h2>
             <dl class="kv" id="sys-kv">
                 <div><dt>負荷平均（1 / 5 / 15分）</dt><dd id="kv-load">—</dd></div>
-                <div><dt>CPU steal<small>他の利用者にCPUを取られた割合（VPS）</small></dt><dd id="kv-steal">—</dd></div>
+                <div><dt>CPU steal<small>仮想環境でCPUを取られた割合</small></dt><dd id="kv-steal">—</dd></div>
                 <div><dt>アプリのメモリ<small>キャッシュを除く。上限はsystemdのMemoryMax</small></dt><dd id="kv-app">—</dd></div>
                 <div><dt>アプリのプロセス実メモリ</dt><dd id="kv-rss">—</dd></div>
                 <div><dt>スワップ</dt><dd id="kv-swap">—</dd></div>
@@ -795,6 +788,7 @@
                 <div><dt>コア数</dt><dd id="kv-cores">—</dd></div>
             </dl>
         </div>
+        {% if is_admin %}<div id="sys-detail"></div>{% endif %}
     </div>
 
     <!-- ============ アクセス解析 ============ -->
@@ -824,7 +818,7 @@
             {% if trend %}
             <div class="chart-wrap"><canvas id="trend-chart" class="trend-chart"></canvas></div>
             {% else %}
-            <div class="empty-state"><svg class="ic ic-lg" aria-hidden="true"><use href="#i-calm"/></svg>まだ記録がありません。</div>
+            <div class="empty-state">まだ記録がありません。</div>
             {% endif %}
         </div>
 
@@ -841,7 +835,7 @@
                 {% endfor %}
             </ul>
             {% else %}
-            <div class="empty-state"><svg class="ic ic-lg" aria-hidden="true"><use href="#i-calm"/></svg>まだ記録がありません。</div>
+            <div class="empty-state">まだ記録がありません。</div>
             {% endif %}
         </div>
 
@@ -857,7 +851,7 @@
                 </div>
                 {% endfor %}
                 {% else %}
-                <div class="empty-state"><svg class="ic ic-lg" aria-hidden="true"><use href="#i-calm"/></svg>まだ記録がありません。</div>
+                <div class="empty-state">まだ記録がありません。</div>
                 {% endif %}
             </div>
 
@@ -872,7 +866,7 @@
                 </div>
                 {% endfor %}
                 {% else %}
-                <div class="empty-state"><svg class="ic ic-lg" aria-hidden="true"><use href="#i-calm"/></svg>まだ記録がありません。</div>
+                <div class="empty-state">まだ記録がありません。</div>
                 {% endif %}
 
                 <h2 style="margin-top:22px;">ブラウザ内訳（直近7日）</h2>
@@ -885,7 +879,7 @@
                 </div>
                 {% endfor %}
                 {% else %}
-                <div class="empty-state"><svg class="ic ic-lg" aria-hidden="true"><use href="#i-calm"/></svg>まだ記録がありません。</div>
+                <div class="empty-state">まだ記録がありません。</div>
                 {% endif %}
             </div>
         </div>
@@ -1097,7 +1091,7 @@
         const TYPE_NAME = { reply: 'レス', thread: 'スレッド', user: 'ユーザー' };
         const WHO = { reply: '投稿者', thread: 'スレ主', user: 'アカウント' };
         const HINTS = {
-            reply: 'レスID。通報カードの「レス #番号」の番号です。',
+            reply: 'レスID。通報一覧の「レス #番号」の番号です。',
             thread: 'スレッドID。スレッドのURL（/thread/番号）の番号です。',
             user: 'ユーザーの公開ID。プロフィールのURL（/profile/ の後ろ）です。'
         };
@@ -1334,8 +1328,7 @@
         const pts = vals.map(function(v, i) { return [P + (W - 2 * P) / (vals.length - 1) * i, H - P - ((v - lo) / span) * (H - 2 * P)]; });
         const f = function(n) { return n.toFixed(1); };
         const d = 'M' + f(pts[0][0]) + ' ' + f(pts[0][1]) + bezierSegments(pts).map(function(s) { return 'C' + s.map(f).join(' '); }).join('');
-        svg.innerHTML = '<path d="' + d + ' L' + f(pts[pts.length - 1][0]) + ' ' + H + ' L' + f(pts[0][0]) + ' ' + H + 'Z" fill="currentColor" opacity=".13"/>' +
-                        '<path d="' + d + '" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>';
+        svg.innerHTML = '<path d="' + d + '" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>';
     });
 
     const canvas = document.getElementById('trend-chart');
@@ -1373,19 +1366,13 @@
             if (n > 1) {
                 const segs = bezierSegments(pts);
                 const trace = function() { ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); segs.forEach(function(s) { ctx.bezierCurveTo(s[0], s[1], s[2], s[3], s[4], s[5]); }); };
-                if (area) {
-                    trace(); ctx.lineTo(pts[n - 1][0], PAD.t + ph); ctx.lineTo(pts[0][0], PAD.t + ph); ctx.closePath();
-                    const g = ctx.createLinearGradient(0, PAD.t, 0, PAD.t + ph);
-                    g.addColorStop(0, 'rgba(126,166,217,.26)'); g.addColorStop(1, 'rgba(126,166,217,0)');
-                    ctx.fillStyle = g; ctx.fill();
-                }
-                trace(); ctx.strokeStyle = color; ctx.lineWidth = area ? 2.4 : 2; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.stroke();
+                trace(); ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.stroke();
             }
             return pts;
         }
         const dot = function(p, color) {
             ctx.beginPath(); ctx.arc(p[0], p[1], 4, 0, Math.PI * 2);
-            ctx.fillStyle = color; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#151617'; ctx.stroke();
+            ctx.fillStyle = color; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#0e0f10'; ctx.stroke();
         };
         const pvPts = series('pv', '#7ea6d9', true);
         const uqPts = series('uniques', '#c4c7cc', false);
@@ -1408,7 +1395,7 @@
             ctx.font = '700 12px ' + font;
             const tw = ctx.measureText(text).width + 22, tx = Math.min(W - PAD.r - tw, Math.max(PAD.l, xAt(at) - tw / 2));
             ctx.beginPath();
-            if (ctx.roundRect) ctx.roundRect(tx, 2, tw, 26, 9); else ctx.rect(tx, 2, tw, 26);
+            if (ctx.roundRect) ctx.roundRect(tx, 2, tw, 26, 4); else ctx.rect(tx, 2, tw, 26);
             ctx.fillStyle = '#1d1f21'; ctx.fill(); ctx.strokeStyle = '#27292c'; ctx.lineWidth = 1; ctx.stroke();
             ctx.fillStyle = '#e9e7e2'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
             ctx.fillText(text, tx + 11, 15.5);
@@ -1528,8 +1515,7 @@
             var W = 120, H = 28, step = W / (HIST - 1), x0 = W - (arr.length - 1) * step;
             var pts = arr.map(function(v, i) { return [x0 + i * step, H - 2 - Math.max(0, Math.min(100, v)) / 100 * (H - 4)]; });
             var d = 'M' + pts.map(function(p) { return p[0].toFixed(1) + ' ' + p[1].toFixed(1); }).join('L');
-            svg.innerHTML = '<path d="' + d + 'L' + W + ' ' + H + 'L' + x0.toFixed(1) + ' ' + H + 'Z" fill="currentColor" opacity=".12"/>' +
-                '<path d="' + d + '" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>';
+            svg.innerHTML = '<path d="' + d + '" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>';
         }
         function gauge(key, pct, text, lvl, sub) {
             var g = document.getElementById('g-' + key);
@@ -1553,7 +1539,7 @@
                   m.total ? mb(m.used) + ' / ' + mb(m.total) + (al === 'warn' || al === 'crit' ? '　アプリが上限に接近' : '') : '');
             gauge('disk', k && k.percent, k ? k.percent.toFixed(1) : '—', k ? level(k.percent, 80, 90) : 'na',
                   k ? mb(k.used) + ' / ' + mb(k.total) : '取得できません');
-            if (d.temp_c == null) gauge('temp', null, '—', 'na', 'センサーなし（VPSでは通常取得できません）');
+            if (d.temp_c == null) gauge('temp', null, '—', 'na', 'センサーが見つかりません');
             else gauge('temp', d.temp_c, d.temp_c.toFixed(1), level(d.temp_c, 70, 85), '');
 
             kv('kv-load', c.load ? c.load.map(function(x) { return x.toFixed(2); }).join(' / ') : '—', c.load && c.load[1] > c.cores * 1.5 ? 'warn' : '');
@@ -1567,6 +1553,33 @@
             lastOk = Date.now();
             upd.textContent = new Date(d.timestamp * 1000).toLocaleTimeString('ja-JP') + ' 時点';
         }
+        function el(tag, text, cls) { var e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
+        function renderDetail(list) {
+            var box = document.getElementById('sys-detail'); if (!box || !list) return;
+            // 更新で表の横スクロール位置が戻らないようにする
+            var pos = {};
+            box.querySelectorAll('.panel').forEach(function(p) { var w = p.querySelector('.list-wrap'); if (w) pos[p.dataset.t] = w.scrollLeft; });
+            var frag = document.createDocumentFragment();
+            list.forEach(function(s) {
+                var p = el('div', null, 'panel'); p.dataset.t = s.title; p.appendChild(el('h2', s.title));
+                if (s.kv) {
+                    var dl = el('dl', null, 'kv');
+                    s.kv.forEach(function(r) { var d = el('div'); d.appendChild(el('dt', r[0])); d.appendChild(el('dd', r[1])); dl.appendChild(d); });
+                    p.appendChild(dl);
+                } else if (!s.rows.length) {
+                    p.appendChild(el('div', '取得できる項目がありません。', 'empty-state'));
+                } else {
+                    var w = el('div', null, 'list-wrap'), t = el('table', null, 'list-table sys-table'), hr = el('tr'), tb = el('tbody');
+                    s.cols.forEach(function(c) { hr.appendChild(el('th', c)); });
+                    t.appendChild(el('thead')).appendChild(hr);
+                    s.rows.forEach(function(r) { var tr = el('tr'); r.forEach(function(c) { tr.appendChild(el('td', c)); }); tb.appendChild(tr); });
+                    t.appendChild(tb); w.appendChild(t); p.appendChild(w);
+                }
+                frag.appendChild(p);
+            });
+            box.replaceChildren(frag);
+            box.querySelectorAll('.panel').forEach(function(p) { var w = p.querySelector('.list-wrap'); if (w && pos[p.dataset.t]) w.scrollLeft = pos[p.dataset.t]; });
+        }
         function showErr(t) { errBox.textContent = t || ''; errBox.classList.toggle('on', !!t); }
 
         async function tick() {
@@ -1576,7 +1589,7 @@
                 var r = await fetch('/api/admin/server_stats', { cache: 'no-store', credentials: 'same-origin', signal: ctl.signal });
                 var d = await r.json();
                 if (!d.success) throw new Error(d.error || '取得に失敗しました。');
-                render(d); fails = 0; showErr('');
+                render(d); renderDetail(d.detail); fails = 0; showErr('');
             } catch (e) {
                 fails++; showErr('サーバー状態を取得できませんでした。' + (e && e.message && e.name !== 'AbortError' ? '（' + e.message + '）' : '') + ' 間隔を空けて再試行します。');
             } finally { clearTimeout(to); busy = false; schedule(); }
