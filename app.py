@@ -5804,6 +5804,8 @@ async def thread_view(request: Request, thread_id: int):
     response = templates.TemplateResponse(request, 'thread.html', {
         'thread': thread,
         'is_admin_user': is_admin_user,
+        'can_hide_replies': can_access_dashboard(request),
+        'can_delete_replies': can_moderate_from_dashboard(request),
         'active_count': active_count,
         'back_to_board': "/?tab=threads",
         'op_user_id': op_user_id,
@@ -5909,7 +5911,7 @@ async def _purge_hidden_in_thread(thread_id: int):
         print(f"スレ内の非表示レス削除エラー(thread={thread_id}): {e}")
 
 
-async def _hide_reply(reply_id: int, by: str):
+async def _hide_reply(reply_id: int, by: str, allow_staff: bool = False):
     """レスを「非表示」にする(完全削除ではない)。原文・名前・画像URLを hidden_replies に退避し、
     画面上は差し替え表示にする。画像ファイル(R2)は消さない。管理者はあとから復元か完全削除を選べる。
     ポイント(レスボーナス)の取り消しもここでは行わない(完全削除したときに _abone_reply が行う)。
@@ -5919,7 +5921,7 @@ async def _hide_reply(reply_id: int, by: str):
     if not rows:
         return False, "対象のレスが見つかりません。", 404
     r = rows[0]
-    if r.get('role') or r.get('user_id') == 'STAFF':
+    if not allow_staff and (r.get('role') or r.get('user_id') == 'STAFF'):
         return False, "スタッフの書き込みは非表示にできません。", 403
     already = await execute_query("SELECT 1 FROM hidden_replies WHERE reply_id = ?", [reply_id])
     if already:
@@ -9886,6 +9888,66 @@ async def api_admin_restore(request: Request):
         return json_resp({"success": False, "error": msg}, code)
     print(f"[ダッシュボード復元] by={_actor(request)} reply={reply_id}")
     return json_resp({"success": True})
+
+
+# スレ内検索の結果から、選んだレスをまとめて非表示・削除する。
+BULK_REPLY_MAX = 50             # 1回のリクエストで扱う件数
+DEV_BULK_HIDE_DAILY_LIMIT = 150  # 開発部が24時間に非表示にできる件数(まとめて操作の乱用防止)
+
+
+@app.post('/api/admin/replies/bulk')
+async def api_admin_bulk_replies(request: Request):
+    """body: {thread_id, action: 'hide'|'delete', reply_ids: [...]}
+    非表示は開発部も可、削除は管理者のみ。スタッフの書き込みを扱えるのも管理者のみ。"""
+    if not can_access_dashboard(request):
+        return json_resp({"success": False, "error": "権限がありません。"}, 403)
+    body = await get_json_silent(request) or {}
+    action = body.get('action')
+    if action not in ('hide', 'delete'):
+        return json_resp({"success": False, "error": "操作が不正です。"}, 400)
+    if action == 'delete' and not can_moderate_from_dashboard(request):
+        return json_resp({"success": False, "error": "削除する権限がありません。"}, 403)
+    try:
+        thread_id = int(body.get('thread_id'))
+        ids = list(dict.fromkeys(int(x) for x in body.get('reply_ids')))
+    except (TypeError, ValueError):
+        return json_resp({"success": False, "error": "対象が不正です。"}, 400)
+    if not ids or len(ids) > BULK_REPLY_MAX:
+        return json_resp({"success": False, "error": f"一度に選べるのは{BULK_REPLY_MAX}件までです。"}, 400)
+
+    actor = _actor(request)
+    done, skipped = [], []
+    try:
+        ph = ",".join("?" * len(ids))
+        rows = await execute_query(
+            f"SELECT id, user_id, is_admin, role FROM replies WHERE thread_id = ? AND id IN ({ph})",
+            [thread_id] + ids) or []
+        is_manager = can_moderate_from_dashboard(request)
+        targets = [r['id'] for r in rows
+                   if is_manager or not (r.get('role') or r.get('is_admin') or r.get('user_id') == 'STAFF')]
+        skipped = [i for i in ids if i not in targets]
+
+        if action == 'hide' and not can_moderate_from_dashboard(request):
+            used = await execute_query(
+                "SELECT COUNT(*) AS c FROM hidden_replies WHERE hidden_by = ? AND hidden_at >= datetime('now', '-1 day')",
+                [actor])
+            left = max(0, DEV_BULK_HIDE_DAILY_LIMIT - int(used[0]['c'] if used else 0))
+            if targets and not left:
+                return json_resp({"success": False, "error": "非表示にできる件数の上限(24時間)に達しました。"}, 429)
+            skipped += targets[left:]
+            targets = targets[:left]
+
+        for rid in targets:
+            if action == 'hide':
+                ok = (await _hide_reply(rid, actor, allow_staff=is_manager))[0]
+            else:
+                ok = await _abone_reply(rid, ADMIN_DELETED_TEXT, thread_id)
+            (done if ok else skipped).append(rid)
+    except Exception as e:
+        print(f"レス一括操作エラー: {e}")
+        return json_resp({"success": False, "error": "途中で失敗しました。もう一度検索して確認してください。", "done": done}, 500)
+    print(f"[一括{'非表示' if action == 'hide' else '削除'}] by={actor} thread={thread_id} replies={done}")
+    return json_resp({"success": True, "done": done, "skipped": skipped})
 
 
 PROPOSAL_ACTIONS = {'ban': 'BAN', 'delete': '削除', 'shadow': 'サイレントBAN'}
