@@ -178,14 +178,13 @@
             -webkit-text-stroke: 1px #0a0a0a;
         }
     </style>
-    <link rel="stylesheet" href="{{ url_for('static', path='game_ui.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', path='game_ui.css') }}?v=2">
 </head>
 <body>
 
     <div class="top-nav">
         <a href="/">← talk-chに戻る</a>
-        <span style="color: var(--text-muted); margin: 0 6px;">|</span>
-        <a href="{{ url_for('chess_lobby') }}">♟️ チェスロビーへ</a>
+        <a href="{{ url_for('chess_lobby') }}">チェスロビーへ</a>
     </div>
 
     {% if not room %}
@@ -321,7 +320,7 @@
         <div id="resign-area" style="display:none; margin-top:12px; text-align:center;">
             <button type="button" id="resign-btn"
                     style="background:transparent; color:#ef4444; border:1px solid #ef4444; border-radius:8px; padding:8px 18px; font-size:13px; font-weight:700; cursor:pointer;">
-                🏳️ 降参する
+                降参する
             </button>
         </div>
 
@@ -604,7 +603,7 @@
                 }
                 bannerArea.appendChild(banner);
                 const backBtn = document.createElement('button');
-                backBtn.textContent = '♟️ チェスロビーに戻る';
+                backBtn.textContent = 'チェスロビーに戻る';
                 backBtn.style.width = '100%';
                 backBtn.style.marginBottom = '12px';
                 backBtn.addEventListener('click', () => {
