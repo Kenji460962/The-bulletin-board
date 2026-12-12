@@ -90,19 +90,7 @@
            パネル
         ========================= */
 
-        .panel {
-            width: 100%;
-            max-width: 480px;
-
-            background: var(--panel-bg);
-
-            border: 1px solid var(--border-color);
-            border-radius: 10px;
-
-            padding: 20px;
-
-            margin-bottom: 16px;
-        }
+        .panel { width: 100%; max-width: 480px; margin-bottom: 16px; background: none; border: 0; padding: 0; }
 
         /* 広告：スマホ用（幅320×高さ50） */
         .ad-item-sp {
@@ -342,27 +330,7 @@
            オセロ盤
         ========================= */
 
-        .board {
-            display: grid;
-
-            grid-template-columns: repeat(8, 1fr);
-
-            gap: 2px;
-
-            background: var(--board-dark);
-
-            border: 3px solid var(--board-dark);
-
-            border-radius: 4px;
-
-            aspect-ratio: 1 / 1;
-
-            width: 100%;
-
-            max-width: 440px;
-
-            margin: 0 auto;
-        }
+        .board { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; background: var(--board-dark); aspect-ratio: 1 / 1; width: 100%; max-width: 440px; margin: 0 auto; border: 0; }
 
         .cell {
             background: var(--board-light);
@@ -489,9 +457,7 @@
                 padding: 10px;
             }
 
-            .panel {
-                padding: 14px;
-            }
+            .panel { background: none; border: 0; padding: 0; }
 
             .status-bar {
                 align-items: flex-start;
@@ -513,7 +479,7 @@
             }
         }
     </style>
-    <link rel="stylesheet" href="{{ url_for('static', path='game_ui.css') }}?v=2">
+    <link rel="stylesheet" href="{{ url_for('static', path='game_ui.css') }}?v=3">
 </head>
 
 <body>
