@@ -215,6 +215,30 @@
     .list-table .mono { font-family: var(--mono); font-size: 11.5px; color: var(--muted); word-break: break-all; }
     .list-table .reason { color: var(--muted); word-break: break-all; max-width: 320px; }
     .list-table .nowrap { white-space: nowrap; }
+    #sys-alerts { margin-bottom: 20px; }
+    #sys-alerts p { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; margin: 0 0 4px; font-size: 15px; font-weight: 700; }
+    #sys-alerts .ok { color: var(--ok); } #sys-alerts .warn, .caution { color: var(--amber); } #sys-alerts .crit, .bad { color: var(--danger); }
+    #sys-alerts button { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 400; text-decoration: underline; cursor: pointer; }
+    .sys-groups { gap: 20px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+    .sys-groups .chip { height: 36px; font-size: 13.5px; }
+    #sys-view .panel.first { border-top: 0; }
+    .pct { display: inline-flex; align-items: center; gap: 8px; }
+    .pct-track { display: inline-block; width: 90px; height: 5px; background: var(--line); }
+    .pct-track i { display: block; height: 100%; background: var(--accent); }
+    .pct.warn i { background: var(--amber); } .pct.crit i { background: var(--danger); }
+    .item { padding: 4px 0 14px; margin-bottom: 10px; border-bottom: 1px solid var(--line-soft); }
+    .item-head { display: flex; gap: 14px; align-items: baseline; flex-wrap: wrap; overflow-wrap: anywhere; }
+    .item-head b { font-size: 15px; } .item-head span { font-size: 12.5px; color: var(--muted); }
+    .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px 16px; margin: 8px 0 0; }
+    .facts dt { font-size: 11.5px; color: var(--faint); } .facts dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .svc-q { display: block; width: 100%; max-width: 320px; margin-bottom: 10px; }
+    .hist-note { font-size: 13px; margin: 2px 0 8px; }
+    .hist-chart { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; }
+    .hist-y, .hist-x { display: flex; justify-content: space-between; font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
+    .hist-y { flex-direction: column; align-items: flex-end; }
+    .hist-x { grid-column: 2; }
+    .hist-svg { display: block; width: 100%; height: 100px; border-bottom: 1px solid var(--line); }
+    .hist-svg path { fill: none; stroke: var(--accent); stroke-width: 1.8; }
     .sys-table td { white-space: nowrap; font-variant-numeric: tabular-nums; }
 
     /* ---- 操作性の追加 ---- */
@@ -743,8 +767,9 @@
                 <button type="button" class="top-btn" id="sys-now">今すぐ更新</button>
             </div>
         </div>
-        <div class="role-note">このタブを開いている間だけ取得します（別のタブへ移る・画面を閉じると止まります）。サーバー側は /proc などの小さなファイルを読むだけで、結果は数秒間使い回します。{% if is_admin %}下の詳細（IPアドレス・ポート・プロセスなど）は管理者にだけ表示されます。{% endif %}</div>
+        <div class="role-note">このタブを開いている間だけ更新します。</div>
         <div class="sys-err" id="sys-err" role="alert"></div>
+        <div id="sys-alerts" role="status"></div>
         <div class="gauges">
             <div class="gauge" id="g-cpu">
                 <div class="gauge-top"><span class="gauge-label">CPU</span><span class="gauge-state">—</span></div>
@@ -775,8 +800,9 @@
                 <svg class="gauge-spark" viewBox="0 0 120 28" preserveAspectRatio="none" aria-hidden="true"></svg>
             </div>
         </div>
-        <div class="panel">
-            <h2>詳細</h2>
+        {% if is_admin %}<div class="chips sys-groups" id="sys-groups" aria-label="表示する項目" hidden></div>{% endif %}
+        <div class="panel" data-g="overview">
+            <h2>いまの状態</h2>
             <dl class="kv" id="sys-kv">
                 <div><dt>負荷平均（1 / 5 / 15分）</dt><dd id="kv-load">—</dd></div>
                 <div><dt>CPU steal<small>仮想環境でCPUを取られた割合</small></dt><dd id="kv-steal">—</dd></div>
@@ -788,7 +814,19 @@
                 <div><dt>コア数</dt><dd id="kv-cores">—</dd></div>
             </dl>
         </div>
-        {% if is_admin %}<div id="sys-detail"></div>{% endif %}
+        {% if is_admin %}
+        <div class="panel" data-g="disk" id="sys-history" hidden>
+            <div class="panel-head">
+                <h2>使用量の推移</h2>
+                <div class="chips" id="hist-range">
+                    <button type="button" class="chip active" data-d="7">7日</button>
+                    <button type="button" class="chip" data-d="30">30日</button>
+                    <button type="button" class="chip" data-d="365">1年</button>
+                </div>
+            </div>
+            <div id="hist-body"></div>
+        </div>
+        <div id="sys-detail"></div>{% endif %}
     </div>
 
     <!-- ============ アクセス解析 ============ -->
@@ -1554,32 +1592,178 @@
             upd.textContent = new Date(d.timestamp * 1000).toLocaleTimeString('ja-JP') + ' 時点';
         }
         function el(tag, text, cls) { var e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
+        var GROUPS = [['overview', '概要'], ['cpu', 'CPUと温度'], ['mem', 'メモリ'], ['disk', 'ストレージ'], ['net', 'ネットワーク'], ['proc', 'プロセス'], ['svc', 'サービス']];
+        var GROUP_OF = { 'システム': 'overview', 'USB機器': 'overview', 'CPU': 'cpu', 'コアごとの状態': 'cpu', 'センサー': 'cpu', 'メモリの内訳': 'mem',
+            'ディスク': 'disk', 'マウント先': 'disk', 'ネットワーク': 'net', '接続の状況': 'net', '待ち受けているポート': 'net', 'サービス': 'svc' };
+        var group = 'overview', svcQuery = '';
+        var nav = document.getElementById('sys-groups');
+        function showGroup() {
+            if (!nav || nav.hidden) return;
+            var first = true;
+            view.querySelectorAll('[data-g]').forEach(function(p) { p.hidden = p.dataset.g !== group; p.classList.toggle('first', !p.hidden && first); if (!p.hidden) first = false; });
+            [].forEach.call(nav.children, function(b) { b.classList.toggle('active', b.dataset.k === group); b.setAttribute('aria-pressed', b.dataset.k === group); });
+        }
+        if (nav) GROUPS.forEach(function(g) {
+            var b = el('button', g[1], 'chip'); b.type = 'button'; b.dataset.k = g[0];
+            b.addEventListener('click', function() { group = g[0]; showGroup(); if (group === 'disk') loadHistory(); });
+            nav.appendChild(b);
+        });
+
+        function bar(text) {
+            var n = parseFloat(text), w = el('span', null, 'pct' + (n >= 90 ? ' crit' : n >= 75 ? ' warn' : ''));
+            var track = el('span', null, 'pct-track'), fill = el('i'); fill.style.width = Math.max(0, Math.min(100, n)) + '%';
+            track.appendChild(fill); w.appendChild(track); w.appendChild(el('span', text)); return w;
+        }
+        function cell(tag, col, text) {
+            var c = el(tag);
+            if (/使用率|稼働率|inode/.test(col) && /%$/.test(text)) c.appendChild(bar(text));
+            else { c.textContent = text; if (text === '失敗') c.className = 'bad'; else if (text === '外から届く可能性あり') c.className = 'caution'; }
+            return c;
+        }
+        // 列の多い表は、1台ずつ「名前 + 項目」の並びにする
+        function items(s) {
+            var box = el('div');
+            s.rows.forEach(function(r) {
+                var it = el('div', null, 'item'), head = el('div', null, 'item-head'), dl = el('dl', null, 'facts');
+                head.appendChild(el('b', r[0]));
+                head.appendChild(el('span', s.title === 'ディスク' ? r[2] + '　' + r[3] + (r[1] !== '-' ? '　' + r[1] : '') : (r[1] === 'up' ? '接続中' : r[1] === 'down' ? '切断' : r[1]) + '　' + r[2]));
+                r.forEach(function(v, i) {
+                    if (i === 0 || (s.title === 'ディスク' ? i < 4 : i < 3)) return;
+                    var d = el('div'); d.appendChild(el('dt', s.cols[i])); d.appendChild(cell('dd', s.cols[i], v)); dl.appendChild(d);
+                });
+                it.appendChild(head); it.appendChild(dl); box.appendChild(it);
+            });
+            return box;
+        }
+        function table(s) {
+            var w = el('div', null, 'list-wrap'), t = el('table', null, 'list-table sys-table'), hr = el('tr'), tb = el('tbody');
+            s.cols.forEach(function(c) { hr.appendChild(el('th', c)); });
+            t.appendChild(el('thead')).appendChild(hr);
+            s.rows.forEach(function(r) { var tr = el('tr'); r.forEach(function(c, i) { tr.appendChild(cell('td', s.cols[i], c)); }); tb.appendChild(tr); });
+            t.appendChild(tb); w.appendChild(t); return w;
+        }
+        function filterServices(panel) {
+            var q = svcQuery.trim().toLowerCase();
+            panel.querySelectorAll('tbody tr').forEach(function(tr) { tr.hidden = !!q && tr.textContent.toLowerCase().indexOf(q) < 0; });
+        }
         function renderDetail(list) {
             var box = document.getElementById('sys-detail'); if (!box || !list) return;
-            // 更新で表の横スクロール位置が戻らないようにする
-            var pos = {};
+            // 更新で横スクロール位置と検索欄の入力が失われないようにする
+            var pos = {}, typing = document.activeElement && document.activeElement.id === 'svc-q';
             box.querySelectorAll('.panel').forEach(function(p) { var w = p.querySelector('.list-wrap'); if (w) pos[p.dataset.t] = w.scrollLeft; });
-            var frag = document.createDocumentFragment();
+            var frag = document.createDocumentFragment(), search = null;
             list.forEach(function(s) {
-                var p = el('div', null, 'panel'); p.dataset.t = s.title; p.appendChild(el('h2', s.title));
+                var p = el('div', null, 'panel'); p.dataset.t = s.title; p.dataset.g = GROUP_OF[s.title] || 'proc';
+                p.appendChild(el('h2', s.title));
                 if (s.kv) {
                     var dl = el('dl', null, 'kv');
                     s.kv.forEach(function(r) { var d = el('div'); d.appendChild(el('dt', r[0])); d.appendChild(el('dd', r[1])); dl.appendChild(d); });
                     p.appendChild(dl);
                 } else if (!s.rows.length) {
                     p.appendChild(el('div', '取得できる項目がありません。', 'empty-state'));
+                } else if (s.title === 'ディスク' || s.title === 'ネットワーク') {
+                    p.appendChild(items(s));
                 } else {
-                    var w = el('div', null, 'list-wrap'), t = el('table', null, 'list-table sys-table'), hr = el('tr'), tb = el('tbody');
-                    s.cols.forEach(function(c) { hr.appendChild(el('th', c)); });
-                    t.appendChild(el('thead')).appendChild(hr);
-                    s.rows.forEach(function(r) { var tr = el('tr'); r.forEach(function(c) { tr.appendChild(el('td', c)); }); tb.appendChild(tr); });
-                    t.appendChild(tb); w.appendChild(t); p.appendChild(w);
+                    if (s.title === 'サービス') {
+                        search = el('input', null, 'filter-in svc-q'); search.id = 'svc-q'; search.type = 'search';
+                        search.placeholder = 'サービス名で絞り込み'; search.setAttribute('aria-label', 'サービスを絞り込む'); search.value = svcQuery;
+                        search.addEventListener('input', function() { svcQuery = this.value; filterServices(p); });
+                        p.appendChild(search);
+                    }
+                    p.appendChild(table(s));
+                    if (s.title === 'サービス') filterServices(p);
                 }
                 frag.appendChild(p);
             });
             box.replaceChildren(frag);
+            nav.hidden = false; showGroup();
+            if (typing && search) search.focus();
             box.querySelectorAll('.panel').forEach(function(p) { var w = p.querySelector('.list-wrap'); if (w && pos[p.dataset.t]) w.scrollLeft = pos[p.dataset.t]; });
         }
+        // いま気にすべきことを、いちばん上に言葉で出す
+        function renderAlerts(d) {
+            var box = document.getElementById('sys-alerts'), found = [];
+            function add(lvl, text, g) { found.push([lvl, text, g]); }
+            function over(v, warn, crit, text, g) { if (v != null && v >= warn) add(v >= crit ? 'crit' : 'warn', text, g); }
+            var c = d.cpu || {}, m = d.memory || {}, a = d.app_memory || {}, k = d.disk;
+            over(c.percent, 70, 90, 'CPUの使用率が高くなっています（' + c.percent + '%）', 'proc');
+            over(m.percent, 75, 90, 'メモリの使用率が高くなっています（' + m.percent + '%）', 'proc');
+            over(a.percent, 80, 92, 'アプリのメモリが上限に近づいています（' + a.percent + '%）', 'mem');
+            over(d.temp_c, 70, 85, '温度が高くなっています（' + d.temp_c + '℃）', 'cpu');
+            if (k) over(k.percent, 80, 90, 'ストレージの残りが少なくなっています（使用 ' + k.percent + '%）', 'disk');
+            (d.detail || []).forEach(function(s) {
+                if (s.title === 'サービス' && s.rows) s.rows.forEach(function(r) { if (r[1] === '失敗') add('crit', 'サービス ' + r[0] + ' が失敗しています', 'svc'); });
+                if (s.title === 'マウント先') s.rows.forEach(function(r) { var n = parseFloat(r[3]); if (r[0] !== (k && k.path)) over(n, 80, 90, r[0] + ' の残りが少なくなっています（使用 ' + r[3] + '）', 'disk'); });
+                if (s.kv) s.kv.forEach(function(r) {
+                    if (r[0] === '再起動が必要な更新' && r[1] === 'あり') add('warn', '更新を反映するには再起動が必要です', 'overview');
+                    if (r[0] === 'メモリ不足で強制終了した回数' && +r[1] > 0) add('warn', '起動後、メモリ不足でプロセスが ' + r[1] + ' 回止められています', 'mem');
+                });
+            });
+            box.replaceChildren();
+            if (!found.length) { box.appendChild(el('p', d.detail ? '気になる点はありません。' : '基本の数値に異常はありません。', 'ok')); return; }
+            found.sort(function(x, y) { return (x[0] === 'crit' ? 0 : 1) - (y[0] === 'crit' ? 0 : 1); });
+            found.forEach(function(f) {
+                var p = el('p', (f[0] === 'crit' ? '危険：' : '注意：') + f[1], f[0]);
+                if (d.detail) { var b = el('button', '詳しく見る'); b.type = 'button'; b.addEventListener('click', function() { group = f[2]; showGroup(); if (group === 'disk') loadHistory(); }); p.appendChild(b); }
+                box.appendChild(p);
+            });
+        }
+        var histRows = null, histDays = 7;
+        async function loadHistory() {
+            var body = document.getElementById('hist-body'); if (!body) return;
+            try {
+                var r = await fetch('/api/admin/storage_history', { cache: 'no-store', credentials: 'same-origin' });
+                var d = await r.json(); if (!d.success) throw new Error();
+                histRows = d.rows; renderHistory();
+            } catch (e) { body.replaceChildren(el('div', '推移を読み込めませんでした。', 'empty-state')); }
+        }
+        function signed(n) { return (n < 0 ? '−' : '+') + mb(Math.abs(n)); }
+        function day(t) { var d = new Date(t * 1000); return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + d.getHours() + '時'; }
+        function chart(pts) {
+            var NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
+            svg.setAttribute('viewBox', '0 0 600 100'); svg.setAttribute('preserveAspectRatio', 'none'); svg.setAttribute('class', 'hist-svg'); svg.setAttribute('aria-hidden', 'true');
+            var vs = pts.map(function(p) { return p[1]; }), lo = Math.min.apply(null, vs), hi = Math.max.apply(null, vs);
+            // わずかな変化を大きく見せすぎないよう、縦の幅は最低でも現在値の2%
+            var pad = Math.max((hi - lo) * .1, hi * .01, 1); lo = Math.max(0, lo - pad); hi += pad;
+            var t0 = pts[0][0], span = Math.max(1, pts[pts.length - 1][0] - t0);
+            var path = document.createElementNS(NS, 'path');
+            path.setAttribute('d', 'M' + pts.map(function(p) { return ((p[0] - t0) / span * 600).toFixed(1) + ' ' + (98 - (p[1] - lo) / (hi - lo) * 96).toFixed(1); }).join('L'));
+            path.setAttribute('vector-effect', 'non-scaling-stroke'); svg.appendChild(path);
+            var wrap = el('div', null, 'hist-chart'), axis = el('div', null, 'hist-y'), x = el('div', null, 'hist-x');
+            axis.appendChild(el('span', mb(hi))); axis.appendChild(el('span', mb(lo)));
+            x.appendChild(el('span', day(t0))); x.appendChild(el('span', day(pts[pts.length - 1][0])));
+            wrap.appendChild(axis); wrap.appendChild(svg); wrap.appendChild(x); return wrap;
+        }
+        function renderHistory() {
+            var body = document.getElementById('hist-body'); if (!body || !histRows) return;
+            body.replaceChildren();
+            var last = histRows[histRows.length - 1];
+            if (!last) { body.appendChild(el('div', 'まだ記録がありません。アプリの再起動後から記録が始まります。', 'empty-state')); return; }
+            var from = last.t - histDays * 86400;
+            Object.keys(last.m).forEach(function(point) {
+                var rows = histRows.filter(function(r) { return r.t >= from && r.m[point]; });
+                var pts = rows.map(function(r) { return [r.t, r.m[point][0]]; });
+                var now = last.m[point], it = el('div', null, 'item'), head = el('div', null, 'item-head');
+                head.appendChild(el('b', point)); head.appendChild(el('span', '使用 ' + mb(now[0]) + '　空き ' + mb(now[1])));
+                it.appendChild(head);
+                if (pts.length < 2) { it.appendChild(el('div', '記録が2件以上たまるとグラフが出ます（1時間ごとに記録します）。', 'empty-state')); body.appendChild(it); return; }
+                var diff = now[0] - pts[0][1], span = last.t - pts[0][0];
+                var span_text = span >= 86400 ? Math.floor(span / 86400) + '日' : Math.round(span / 3600) + '時間';
+                var note = 'この' + span_text + 'で ' + signed(diff);
+                // 短い期間の増え方から予測すると大きく外れるので、7日分たまってから出す
+                if (span >= 6.5 * 86400 && diff > 0) {
+                    var left = now[1] / (diff / (span / 86400));
+                    note += left > 3650 ? '（このペースなら10年以上もちます）' : '（このペースなら約' + Math.ceil(left) + '日で満杯）';
+                }
+                it.appendChild(el('div', note, 'hist-note'));
+                it.appendChild(chart(pts)); body.appendChild(it);
+            });
+        }
+        var range = document.getElementById('hist-range');
+        if (range) range.addEventListener('click', function(e) {
+            var b = e.target.closest('.chip'); if (!b) return;
+            histDays = +b.dataset.d; [].forEach.call(range.children, function(x) { x.classList.toggle('active', x === b); }); renderHistory();
+        });
         function showErr(t) { errBox.textContent = t || ''; errBox.classList.toggle('on', !!t); }
 
         async function tick() {
@@ -1589,7 +1773,7 @@
                 var r = await fetch('/api/admin/server_stats', { cache: 'no-store', credentials: 'same-origin', signal: ctl.signal });
                 var d = await r.json();
                 if (!d.success) throw new Error(d.error || '取得に失敗しました。');
-                render(d); renderDetail(d.detail); fails = 0; showErr('');
+                render(d); renderDetail(d.detail); renderAlerts(d); fails = 0; showErr('');
             } catch (e) {
                 fails++; showErr('サーバー状態を取得できませんでした。' + (e && e.message && e.name !== 'AbortError' ? '（' + e.message + '）' : '') + ' 間隔を空けて再試行します。');
             } finally { clearTimeout(to); busy = false; schedule(); }
