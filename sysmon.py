@@ -409,12 +409,14 @@ def _disk_sections(a, b, dt):
         total = st.f_blocks * st.f_frsize
         used = total - st.f_bfree * st.f_frsize
         inode = f'{100 * (st.f_files - st.f_ffree) / st.f_files:.1f}%' if st.f_files else '-'
-        mounts.append([point, src, fstype, _size(used), _size(st.f_bavail * st.f_frsize), _size(total),
+        avail = st.f_bavail * st.f_frsize
+        pct = f'{100 * used / (used + avail):.1f}%' if used + avail else '-'
+        mounts.append([point, src, fstype, pct, _size(used), _size(avail), _size(total),
                        inode, '読み取り専用' if 'ro' in opts.split(',') else '読み書き'])
     return [
         _table('ディスク', ['名前', '型番', '種類', '容量', '読み込み', '書き込み', 'IOPS', '稼働率',
                           '起動後の読込', '起動後の書込'], devs),
-        _table('マウント先', ['場所', 'デバイス', '形式', '使用', '空き', '容量', 'inode', '状態'], mounts),
+        _table('マウント先', ['場所', 'デバイス', '形式', '使用率', '使用', '空き', '容量', 'inode', '状態'], mounts),
     ]
 
 
@@ -583,3 +585,79 @@ async def collect_detail():
             _detail['data'] = await asyncio.to_thread(_collect_detail_now)
             _detail['t'] = time.monotonic()
         return _detail['data']
+
+
+# ================================================================ ストレージ使用量の推移
+# 1時間に1回、マウント先ごとの使用量を JSON ファイルに追記する。
+# 直近14日は1時間ごと、それより前は1日1件に間引き、2年分まで残す(ファイルは数百KB程度)。
+import json
+
+HISTORY_PATH = os.environ.get('SYSMON_HISTORY_PATH') or os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), 'storage_history.json')
+HISTORY_INTERVAL = 3600
+_HOURLY_KEEP = 14 * 86400
+_DAILY_KEEP = 730 * 86400
+
+
+def _usage_by_mount():
+    out, seen = {}, set()
+    for line in _read('/proc/mounts').splitlines():
+        src, point, fstype = line.split()[:3]
+        if not src.startswith('/dev/') or fstype == 'squashfs' or src in seen:
+            continue
+        seen.add(src)
+        point = point.replace('\\040', ' ')
+        try:
+            st = os.statvfs(point)
+        except OSError:
+            continue
+        used = (st.f_blocks - st.f_bfree) * st.f_frsize
+        out[point] = [used, st.f_bavail * st.f_frsize]     # [使用, 空き]
+    return out
+
+
+def read_storage_history():
+    """[{'t': UNIX秒, 'm': {マウント先: [使用, 空き]}}, ...](古い順)"""
+    try:
+        with open(HISTORY_PATH, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        return data if isinstance(data, list) else []
+    except FileNotFoundError:
+        return []
+    except ValueError:
+        # 壊れていたら退避して作り直す(上書きで消さない)
+        os.replace(HISTORY_PATH, HISTORY_PATH + '.broken')
+        return []
+
+
+def record_storage():
+    now = int(time.time())
+    data = read_storage_history()
+    if data and now - data[-1]['t'] < HISTORY_INTERVAL - 120:   # 複数workerでも二重に書かない
+        return
+    data.append({'t': now, 'm': _usage_by_mount()})
+    kept, days = [], set()
+    for r in reversed(data):
+        age = now - r['t']
+        if age > _DAILY_KEEP:
+            continue
+        if age > _HOURLY_KEEP:
+            day = time.strftime('%Y-%m-%d', time.localtime(r['t']))
+            if day in days:
+                continue
+            days.add(day)
+        kept.append(r)
+    kept.reverse()
+    tmp = f'{HISTORY_PATH}.{os.getpid()}.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(kept, f, separators=(',', ':'))
+    os.replace(tmp, HISTORY_PATH)
+
+
+async def storage_history_loop():
+    while True:
+        try:
+            await asyncio.to_thread(record_storage)
+        except Exception as e:
+            print(f'[sysmon] ストレージの記録に失敗: {e!r}')
+        await asyncio.sleep(600)    # 記録の間隔は record_storage 側で1時間に制限している
