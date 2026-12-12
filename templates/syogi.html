@@ -183,7 +183,7 @@
         }
         .hint { font-size: 12px; color: var(--text-muted); text-align:center; margin-top: 8px; }
     </style>
-    <link rel="stylesheet" href="{{ url_for('static', path='game_ui.css') }}?v=3">
+    <link rel="stylesheet" href="{{ url_for('static', path='game_ui.css') }}">
 </head>
 <body>
 
@@ -333,7 +333,7 @@
     {% include '_game_chat.html' %}
     </div>
 
-    <script src="{{ url_for('static', path='game_turn.js') }}?v=2"></script>
+    <script src="{{ url_for('static', path='game_turn.js') }}"></script>
     <script>
     const ROOM_CODE = {{ room.room_code | tojson }};
     const MY_COLOR = {{ (my_color or '') | tojson }}; // 's' / 'g' / ''
