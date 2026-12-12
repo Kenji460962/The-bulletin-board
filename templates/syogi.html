@@ -364,7 +364,7 @@
     {% include '_game_chat.html' %}
     </div>
 
-    <script src="{{ url_for('static', path='game_turn.js') }}"></script>
+    <script src="{{ url_for('static', path='game_turn.js') }}?v=2"></script>
     <script>
     const ROOM_CODE = {{ room.room_code | tojson }};
     const MY_COLOR = {{ (my_color or '') | tojson }}; // 's' / 'g' / ''
