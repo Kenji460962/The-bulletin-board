@@ -479,7 +479,7 @@
             }
         }
     </style>
-    <link rel="stylesheet" href="{{ url_for('static', path='game_ui.css') }}">
+    <style>{% include 'game_ui.css' %}</style>
 </head>
 
 <body>
@@ -1001,7 +1001,7 @@
     </div>
 
 
-    <script src="{{ url_for('static', path='game_turn.js') }}"></script>
+    <script>{% include 'game_turn.js' %}</script>
     <script>
 
         /* ==================================================
