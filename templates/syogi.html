@@ -38,14 +38,7 @@
         a:hover { text-decoration: underline; }
         .top-nav { width: 100%; max-width: 480px; margin-bottom: 12px; font-size: 13px; line-height: 1.8; }
         h1 { font-size: 19px; margin: 0 0 12px 0; }
-        .panel {
-            background: var(--panel-bg);
-            border: 1px solid var(--border-color);
-            border-radius: 12px;
-            padding: 20px;
-            width: 100%;
-            max-width: 460px;
-        }
+        .panel { width: 100%; max-width: 460px; background: none; border: 0; padding: 0; }
         /* 広告：スマホ用（幅320×高さ50） */
         .ad-item-sp {
             width: 320px;
@@ -121,30 +114,17 @@
 
         /* --- 対局画面 --- */
         .game-wrap { width: 100%; max-width: 460px; }
-        .room-code-box {
-            display:flex; align-items:center; justify-content: space-between;
-            background: var(--panel-bg); border:1px solid var(--border-color); border-radius: 10px;
-            padding: 10px 14px; margin-bottom: 12px; font-size: 13px;
-        }
+        .room-code-box { display:flex; align-items:center; justify-content: space-between; margin-bottom: 12px; font-size: 13px; background: none; border: 0; padding: 0; }
         .room-code-box .code { font-family: monospace; font-size: 16px; letter-spacing: 2px; color: var(--accent-color); }
         .copy-btn { background: var(--panel-bg2); border:1px solid var(--border-color); color: var(--text-main); border-radius:6px; padding: 4px 10px; font-size:12px; cursor:pointer; }
 
-        .player-row {
-            display:flex; align-items:center; justify-content: space-between;
-            padding: 8px 12px; border-radius: 8px; background: var(--panel-bg);
-            border: 1px solid var(--border-color); font-size: 13px; margin-bottom: 6px;
-        }
+        .player-row { display:flex; align-items:center; justify-content: space-between; font-size: 13px; margin-bottom: 6px; background: none; border: 0; padding: 3px 0; }
         .player-row.active { border-color: var(--accent-color); box-shadow: 0 0 0 1px var(--accent-color) inset; }
         .player-name { font-weight: 600; }
         .player-tag { font-size: 11px; color: var(--text-muted); }
         .check-badge { color: var(--danger); font-weight: 700; font-size: 12px; margin-left: 6px; }
 
-        .hand-row {
-            display: flex; flex-wrap: wrap; gap: 6px;
-            min-height: 40px; align-items: center;
-            background: var(--panel-bg); border: 1px solid var(--border-color);
-            border-radius: 8px; padding: 6px 8px; margin: 6px 0;
-        }
+        .hand-row { display: flex; flex-wrap: wrap; gap: 6px; min-height: 40px; align-items: center; margin: 6px 0; background: none; border: 0; padding: 4px 0; }
         .hand-piece {
             position: relative;
             background: var(--cell-bg2); color: #1b1206;
@@ -162,17 +142,7 @@
         }
         .hand-empty { font-size: 12px; color: var(--text-muted); padding: 0 4px; }
 
-        .board {
-            display: grid;
-            grid-template-columns: repeat(9, 1fr);
-            grid-template-rows: repeat(9, 1fr);
-            width: 100%;
-            aspect-ratio: 1 / 1;
-            background: var(--board-line);
-            border: 2px solid var(--board-line);
-            border-radius: 4px;
-            overflow: hidden;
-        }
+        .board { display: grid; grid-template-columns: repeat(9, 1fr); grid-template-rows: repeat(9, 1fr); width: 100%; aspect-ratio: 1 / 1; background: var(--board-line); overflow: hidden; border: 0; }
         .cell {
             background: var(--cell-bg);
             border: 1px solid #b08e5f;
@@ -213,7 +183,7 @@
         }
         .hint { font-size: 12px; color: var(--text-muted); text-align:center; margin-top: 8px; }
     </style>
-    <link rel="stylesheet" href="{{ url_for('static', path='game_ui.css') }}?v=2">
+    <link rel="stylesheet" href="{{ url_for('static', path='game_ui.css') }}?v=3">
 </head>
 <body>
 
