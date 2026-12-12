@@ -7,8 +7,12 @@
     var css = [
         ':root{--turn-mine:56,189,248;--turn-theirs:248,113,113;--lm:250,204,21;}',
         '.turn-tint{position:fixed;inset:0;pointer-events:none;z-index:9998;opacity:0;transition:opacity .35s ease,background-color .35s ease,box-shadow .35s ease;}',
-        'body.turn-mine .turn-tint{opacity:1;background:rgba(var(--turn-mine),.12);box-shadow:inset 0 0 0 3px rgba(var(--turn-mine),.55),inset 0 0 70px rgba(var(--turn-mine),.28);}',
-        'body.turn-theirs .turn-tint{opacity:1;background:rgba(var(--turn-theirs),.10);box-shadow:inset 0 0 0 3px rgba(var(--turn-theirs),.45),inset 0 0 70px rgba(var(--turn-theirs),.22);}',
+        'body.turn-mine .turn-tint{opacity:1;background:rgba(var(--turn-mine),.06);box-shadow:inset 0 0 0 2px rgba(var(--turn-mine),.28),inset 0 0 70px rgba(var(--turn-mine),.14);}',
+        'body.turn-theirs .turn-tint{opacity:1;background:rgba(var(--turn-theirs),.05);box-shadow:inset 0 0 0 2px rgba(var(--turn-theirs),.22),inset 0 0 70px rgba(var(--turn-theirs),.11);}',
+        'body.haze-off .turn-tint{display:none;}',
+        'button.haze-toggle{position:fixed;right:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));z-index:9999;width:auto;margin:0;',
+        'padding:7px 14px;font-size:12px;line-height:1.4;border-radius:999px;background:#212226;color:#f2f2f4;border:1px solid #393b42;cursor:pointer;}',
+        'button.haze-toggle:hover{background:#2b2d32;}',
         '.last-move-box{display:none;align-items:center;gap:8px;margin:0 0 10px;padding:8px 12px;border-radius:8px;font-size:14px;',
         'background:rgba(var(--lm),.12);border:1px solid rgba(var(--lm),.45);color:inherit;}',
         '.last-move-box.show{display:flex;}',
@@ -32,6 +36,30 @@
             tintEl.setAttribute('aria-hidden', 'true');
             document.body.appendChild(tintEl);
         }
+    }
+
+    var hazeOn = true;
+    try { hazeOn = localStorage.getItem('turnHaze') !== 'off'; } catch (e) {}
+    var toggleEl = null;
+    function applyHaze() {
+        document.body.classList.toggle('haze-off', !hazeOn);
+        if (toggleEl) {
+            toggleEl.textContent = 'もや: ' + (hazeOn ? 'オン' : 'オフ');
+            toggleEl.setAttribute('aria-pressed', String(hazeOn));
+        }
+    }
+    function ensureToggle() {
+        if (toggleEl) return;
+        toggleEl = document.createElement('button');
+        toggleEl.type = 'button';
+        toggleEl.className = 'haze-toggle';
+        toggleEl.addEventListener('click', function () {
+            hazeOn = !hazeOn;
+            try { localStorage.setItem('turnHaze', hazeOn ? 'on' : 'off'); } catch (e) {}
+            applyHaze();
+        });
+        document.body.appendChild(toggleEl);
+        applyHaze();
     }
 
     var seenKey = null;     // サーバーから last_move を受け取った盤面のキー
@@ -60,6 +88,7 @@
             ensureTint();
             var b = document.body;
             if (!b) return;
+            if (mode) ensureToggle();
             b.classList.toggle('turn-mine', mode === 'mine');
             b.classList.toggle('turn-theirs', mode === 'theirs');
         },
