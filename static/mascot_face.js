@@ -1,132 +1,94 @@
-/*
- * talk-ch マスコットの表情を切り替える小さなヘルパー。
- *
- *   var face = TalkChFace.attach(modelViewerElement);   // model-viewer 要素に取り付ける
- *   face.set('happy');                                  // 基本の表情を変える(なめらかに切り替わる)
- *   face.get();                                         // 今の基本の表情
- *
- * 表情一覧: neutral, smile, happy, laugh, wink, doubt, shy, sad, angry, surprised, sleepy, thinking
- *
- * 取り付けただけで、次の「生きている感じ」の動きが自動で入ります。
- *   - まばたき: 4〜9秒おきと控えめ(まれに二度まばたき)。その表情のまま目だけ閉じる(blink_表情名)
- *     小さな動きなので、OSの「視覚効果を減らす」がオンでも行う
- *   - 表情のゆらぎ: 4〜9秒おきに、基本の表情から少しだけ別の表情へ(1〜3秒)→ もとに戻る
- *     (例: ふつう → にっこり / 考え中 → ふつう)。強い表情(怒り・大笑いなど)は揺らさない
- *     「視覚効果を減らす」がオンのときは、このゆらぎだけ止める
- *   オプション: attach(mv, { blink: false, idle: false }) でそれぞれ止められる
- *
- * 表情はGLBに入っているアニメーション(各表情=1つのポーズ)で、
- * model-viewer のクロスフェード機能で次の表情へなめらかにつなぎます。
+/* 対戦ゲーム共通(オセロ・チェス・将棋)
+ * - 自分の番: 画面全体を薄い青 / 相手の番: 薄い赤
+ * - 自分の番が回ってきたら、相手が直前に指した手を表示(盤面のマスも強調)
+ * 各テンプレートは GameTurn.stateUrl() / take() / tint() / show() / cellClass() を呼ぶだけ。
+ * 表示は箱や枠で囲まず、色と細い線だけで示す。
  */
-(function (w) {
-    'use strict';
-    var EXPRESSIONS = ['neutral', 'smile', 'happy', 'laugh', 'wink', 'doubt', 'shy', 'sad', 'angry', 'surprised', 'sleepy', 'thinking'];
-    // 基本の表情ごとの「ちょっとした揺らぎ」。ここに無い表情は揺らさない。
-    var IDLE_VARIANTS = {
-        neutral:   ['smile', 'thinking', 'doubt'],
-        smile:     ['neutral', 'happy'],
-        happy:     ['smile'],
-        doubt:     ['neutral', 'thinking'],
-        thinking:  ['neutral', 'doubt'],
-        surprised: ['neutral'],
-        shy:       ['smile'],
-        sleepy:    ['neutral']
-    };
-    var reduce = w.matchMedia && w.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    function rand(a, b) { return a + Math.random() * (b - a); }
+(function () {
+    var css = [
+        ':root{--turn-mine:56,189,248;--turn-theirs:248,113,113;--lm:250,204,21;}',
+        '.turn-tint{position:fixed;inset:0;pointer-events:none;z-index:9998;opacity:0;transition:opacity .35s ease,background-color .35s ease,box-shadow .35s ease;}',
+        'body.turn-mine .turn-tint{opacity:1;background:rgba(var(--turn-mine),.12);box-shadow:inset 0 0 70px rgba(var(--turn-mine),.14);}',
+        'body.turn-theirs .turn-tint{opacity:1;background:rgba(var(--turn-theirs),.10);box-shadow:inset 0 0 70px rgba(var(--turn-theirs),.11);}',
+        '.last-move-box{display:none;align-items:center;gap:8px;margin:0 0 12px;padding:0 0 8px;font-size:14px;',
+        'background:none;border:0;border-bottom:1px solid var(--border-color,#34363c);border-radius:0;color:inherit;}',
+        '.last-move-box.show{display:flex;}',
+        '.last-move-box svg{flex:0 0 auto;width:18px;height:18px;color:rgb(var(--lm));}',
+        '.last-move-box .lm-label{opacity:.75;font-size:12px;white-space:nowrap;}',
+        '.last-move-box .lm-text{font-weight:700;}',
+        '.cell.lm-from::before,.cell.lm-to::before{content:"";position:absolute;inset:0;pointer-events:none;}',
+        '.cell.lm-from::before{background:rgba(var(--lm),.22);}',
+        '.cell.lm-to::before{background:rgba(var(--lm),.30);box-shadow:inset 0 0 0 3px rgba(var(--lm),.95);}',
+        '@media (prefers-reduced-motion:reduce){.turn-tint{transition:none;}}'
+    ].join('');
+    var style = document.createElement('style');
+    style.textContent = css;
+    document.head.appendChild(style);
 
-    function attach(mv, opts) {
-        opts = opts || {};
-        var base = opts.initial || 'neutral';   // 呼び出し側が決めた基本の表情
-        var shown = base;                        // いま実際に出している表情(揺らぎ中は base と違う)
-        var autoBlink = opts.blink !== false;          // まばたきは小さな動きなので常に行う
-        var autoIdle = opts.idle !== false && !reduce;
-        var blinkTimer = null, blinkEnd = null, idleTimer = null, idleEnd = null, destroyed = false;
-
-        mv.setAttribute('autoplay', '');
-        mv.setAttribute('animation-crossfade-duration', String(opts.fadeMs || 160));
-
-        function available(name) { return (mv.availableAnimations || []).indexOf(name) >= 0; }
-        function apply(name) {
-            if (destroyed || !available(name)) return false;
-            mv.animationName = name;
-            try { mv.play(); } catch (e) {}
-            return true;
+    var tintEl = null;
+    function ensureTint() {
+        if (!tintEl && document.body) {
+            tintEl = document.createElement('div');
+            tintEl.className = 'turn-tint';
+            tintEl.setAttribute('aria-hidden', 'true');
+            document.body.appendChild(tintEl);
         }
-        function show(name) { shown = name; apply(name); }
-
-        // ---- まばたき ----
-        function blinkOnce(then) {
-            var b = 'blink_' + shown;            // 目を閉じられる表情だけまばたきする
-            if (!available(b)) { if (then) then(); return; }
-            var keep = shown;
-            apply(b);
-            blinkEnd = setTimeout(function () {
-                if (shown === keep) apply(keep);
-                if (then) then();
-            }, 130);
-        }
-        function scheduleBlink() {
-            clearTimeout(blinkTimer);
-            if (!autoBlink || destroyed) return;
-            blinkTimer = setTimeout(function () {
-                blinkOnce(function () {
-                    if (Math.random() < 0.08) {          // まれに二度まばたき
-                        blinkEnd = setTimeout(function () { blinkOnce(); }, 180);
-                    }
-                });
-                scheduleBlink();
-            }, rand(4000, 9000));
-        }
-
-        // ---- 表情のゆらぎ ----
-        function scheduleIdle() {
-            clearTimeout(idleTimer);
-            if (!autoIdle || destroyed) return;
-            idleTimer = setTimeout(function () {
-                var list = IDLE_VARIANTS[base];
-                if (list && shown === base) {
-                    var v = list[Math.floor(Math.random() * list.length)];
-                    if (available(v)) {
-                        show(v);
-                        idleEnd = setTimeout(function () { if (!destroyed && shown === v) show(base); }, rand(1000, 3000));
-                    }
-                }
-                scheduleIdle();
-            }, rand(4000, 9000));
-        }
-
-        function stopSideEffects() { clearTimeout(blinkEnd); clearTimeout(idleEnd); }
-
-        function set(name) {
-            if (EXPRESSIONS.indexOf(name) < 0) { console.warn('[TalkChFace] 未知の表情:', name); return; }
-            stopSideEffects();
-            base = name;
-            show(name);
-        }
-        function init() {
-            if (!(mv.availableAnimations || []).length) {
-                console.warn('[TalkChFace] このGLBに表情データがありません。古い talk_ch_mascot.glb(約540KB以下)が' +
-                             '配信されている可能性があります。新しいもの(約610KB)に差し替えて、キャッシュをパージしてください。');
-                return;
-            }
-            show(base);
-            scheduleBlink();
-            scheduleIdle();
-        }
-
-        if (mv.loaded) init(); else mv.addEventListener('load', init, { once: true });
-
-        return {
-            set: set,
-            get: function () { return base; },
-            list: function () { return EXPRESSIONS.slice(); },
-            destroy: function () {
-                destroyed = true;
-                clearTimeout(blinkTimer); clearTimeout(idleTimer); stopSideEffects();
-            }
-        };
     }
 
-    w.TalkChFace = { attach: attach, expressions: EXPRESSIONS.slice() };
-})(window);
+    var seenKey = null;     // サーバーから last_move を受け取った盤面のキー
+    var lastMove = null;    // その盤面に対応する直前の一手
+
+    // 曲線の矢印アイコン(絵文字は使わない)
+    var ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        + '<path d="M4 17C6 9.5 11 6.5 18 7"/><path d="M14.5 3.5C16 5 17 6 18 7C17 8 16 9 14.5 10.5"/></svg>';
+
+    window.GameTurn = {
+        /* state APIのURLに、すでに受け取った盤面キーを付ける(同じ盤面ならサーバーは表を読まない) */
+        stateUrl: function (base) {
+            if (!seenKey) return base;
+            return base + (base.indexOf('?') < 0 ? '?' : '&') + 'seen=' + encodeURIComponent(seenKey);
+        },
+        /* state APIの返り値から直前の一手を取り出す(返ってこなかったときは前回のものを使う) */
+        take: function (data) {
+            if (data && Object.prototype.hasOwnProperty.call(data, 'last_move')) {
+                lastMove = data.last_move || null;
+                seenKey = data.move_key || null;
+            }
+            return lastMove;
+        },
+        /* 'mine' / 'theirs' / null(観戦・待機・終局) */
+        tint: function (mode) {
+            ensureTint();
+            var b = document.body;
+            if (!b) return;
+            b.classList.toggle('turn-mine', mode === 'mine');
+            b.classList.toggle('turn-theirs', mode === 'theirs');
+        },
+        modeOf: function (status, turn, myColor) {
+            if (status !== 'playing' || !myColor) return null;
+            return turn === myColor ? 'mine' : 'theirs';
+        },
+        /* 相手の手(観戦者には直前の手)を見せるべきか */
+        visible: function (move, myColor) {
+            return !!(move && (!myColor || move.by !== myColor));
+        },
+        /* 表示欄に文字を出す。text が空なら隠す */
+        show: function (boxId, label, text) {
+            var box = document.getElementById(boxId);
+            if (!box) return;
+            if (!text) { box.classList.remove('show'); box.innerHTML = ''; return; }
+            box.innerHTML = ICON + '<span class="lm-label"></span><span class="lm-text"></span>';
+            box.querySelector('.lm-label').textContent = label;
+            box.querySelector('.lm-text').textContent = text;
+            box.classList.add('show');
+        },
+        /* 盤面の (r, c) に付けるクラス */
+        cellClass: function (move, myColor, r, c) {
+            if (!this.visible(move, myColor)) return '';
+            if (move.tr === r && move.tc === c) return 'lm-to';
+            if (move.r === r && move.c === c) return 'lm-to';
+            if (!move.drop && move.fr === r && move.fc === c) return 'lm-from';
+            return '';
+        }
+    };
+})();
