@@ -9439,6 +9439,7 @@ async def admin_dashboard(request: Request):
         'open_count': open_count_res[0]['cnt'] if open_count_res else 0,
         'is_admin': request.session.get('staff_role') == 'admin',   # DBへのリンク(admin専用)
         'can_moderate': can_moderate_from_dashboard(request),       # 削除・BANボタン
+        'can_uam': request.session.get('staff_role') in CF_UAM_ROLES,  # Under Attackモード
         'staff_role': request.session.get('staff_role'),
         'proposals': proposals,
         'proposal_pending': proposal_pending,
@@ -9815,6 +9816,125 @@ async def api_admin_dm_image_pause_set(request: Request):
         return json_resp({"success": False, "error": "切り替えに失敗しました。"}, 500)
     print(f"[画像アップロード緊急停止] by={actor} paused={paused} reason={reason}")
     return json_resp({"success": True, "paused": paused})
+
+
+# ---------------------------------------------------------------------
+# Cloudflare の Under Attack モード切り替え(管理者・副管理者・開発部)
+#   .env に CF_API_TOKEN(権限: ゾーン > ゾーン設定 > 編集、対象ゾーンは talk-ch.com のみ)と
+#   CF_ZONE_ID を入れると使える。トークンはサーバーの中だけで使い、ブラウザには返さない。
+#   状態は毎回 Cloudflare に問い合わせる(Cloudflare側の画面で切り替えた場合もそのまま反映される)。
+# ---------------------------------------------------------------------
+CF_API_TOKEN = os.environ.get('CF_API_TOKEN', '').strip()
+CF_ZONE_ID = os.environ.get('CF_ZONE_ID', '').strip()
+CF_UAM_ROLES = ['admin', 'sub_admin', 'dev']     # 切り替えられる役職
+CF_UAM_KEY = 'cf_under_attack'                   # admin_switches: 最後に操作した人・理由
+CF_UAM_PREV_KEY = 'cf_under_attack_prev'         # admin_switches: ONにする前のセキュリティレベル
+CF_UAM_COOLDOWN = 20                             # 連打防止(秒)
+_CF_LEVELS = ('off', 'essentially_off', 'low', 'medium', 'high')
+_cf_uam_lock = asyncio.Lock()
+_cf_uam_last_change = 0.0
+
+
+async def _cf_security_level(value: str | None = None):
+    """value が None なら現在値の取得、指定があれば変更。戻り値は (レベル, エラー文)。"""
+    if not CF_API_TOKEN or not re.fullmatch(r'[0-9a-f]{32}', CF_ZONE_ID):
+        return None, "サーバーの .env に CF_API_TOKEN と CF_ZONE_ID が設定されていません。"
+    url = f"https://api.cloudflare.com/client/v4/zones/{CF_ZONE_ID}/settings/security_level"
+    headers = {'Authorization': f'Bearer {CF_API_TOKEN}'}
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            if value is None:
+                res = await client.get(url, headers=headers)
+            else:
+                res = await client.patch(url, headers=headers, json={'value': value})
+        data = res.json()
+        if res.status_code == 200 and data.get('success'):
+            return data['result']['value'], ""
+        print(f"Cloudflare APIエラー: status={res.status_code} errors={data.get('errors')}")
+        if res.status_code in (401, 403):
+            return None, "Cloudflareに拒否されました。APIトークンの権限と対象ゾーンを確認してください。"
+        return None, f"Cloudflareがエラーを返しました(HTTP {res.status_code})。"
+    except Exception as e:
+        print(f"Cloudflare API通信エラー: {type(e).__name__}: {e}")
+        return None, "Cloudflareとの通信に失敗しました。"
+
+
+async def _cf_switch_save(key: str, on: bool, reason: str, by: str) -> None:
+    conn = await _get_db_conn()
+    async with _db_lock:
+        try:
+            await conn.execute(
+                "INSERT OR REPLACE INTO admin_switches (switch_key, is_on, reason, updated_by, updated_at) "
+                "VALUES (?, ?, ?, ?, datetime('now'))",
+                [key, 1 if on else 0, reason, by])
+            await conn.commit()
+        except Exception as e:
+            try:
+                await conn.rollback()
+            except Exception:
+                pass
+            print(f"Under Attackモードの操作記録エラー: {e}")
+
+
+@app.get('/api/admin/under_attack')
+async def api_admin_under_attack_get(request: Request):
+    if request.session.get('staff_role') not in CF_UAM_ROLES:
+        return json_resp({"success": False, "error": "権限がありません。"}, 403)
+    level, err = await _cf_security_level()
+    if level is None:
+        return json_resp({"success": False, "error": err}, 502)
+    rows = await execute_query(
+        "SELECT is_on, reason, updated_by, updated_at FROM admin_switches WHERE switch_key = ?",
+        [CF_UAM_KEY]) or []
+    r = rows[0] if rows else {}
+    resp = json_resp({
+        "success": True, "on": level == 'under_attack',
+        "last_on": bool(r.get('is_on')), "reason": r.get('reason') or '',
+        "updated_by": r.get('updated_by') or '', "updated_at": r.get('updated_at') or '',
+    })
+    resp.headers['Cache-Control'] = 'no-store'
+    return resp
+
+
+@app.post('/api/admin/under_attack')
+async def api_admin_under_attack_set(request: Request):
+    """body: {on: true|false, reason?: 文字列}"""
+    global _cf_uam_last_change
+    if request.session.get('staff_role') not in CF_UAM_ROLES:
+        return json_resp({"success": False, "error": "権限がありません。"}, 403)
+    body = await get_json_silent(request) or {}
+    on = body.get('on')
+    if not isinstance(on, bool):
+        return json_resp({"success": False, "error": "on は true か false で指定してください。"}, 400)
+    reason = str(body.get('reason') or '').strip()[:200]
+    actor = _actor(request)
+
+    async with _cf_uam_lock:
+        wait = int(CF_UAM_COOLDOWN - (time.time() - _cf_uam_last_change))
+        if wait > 0:
+            return json_resp({"success": False, "error": f"切り替えた直後です。{wait}秒後にもう一度試してください。"}, 429)
+        current, err = await _cf_security_level()
+        if current is None:
+            return json_resp({"success": False, "error": err}, 502)
+        if (current == 'under_attack') == on:
+            return json_resp({"success": True, "on": on, "changed": False})
+        if on:
+            target = 'under_attack'
+        else:
+            rows = await execute_query(
+                "SELECT reason FROM admin_switches WHERE switch_key = ?", [CF_UAM_PREV_KEY]) or []
+            prev = rows[0].get('reason') if rows else None
+            target = prev if prev in _CF_LEVELS else 'medium'
+        level, err = await _cf_security_level(target)
+        if level is None:
+            return json_resp({"success": False, "error": err}, 502)
+        _cf_uam_last_change = time.time()
+        if on:
+            await _cf_switch_save(CF_UAM_PREV_KEY, False, current, actor)
+        await _cf_switch_save(CF_UAM_KEY, on, reason, actor)
+
+    print(f"[Under Attackモード] by={actor} role={request.session.get('staff_role')} on={on} reason={reason}")
+    return json_resp({"success": True, "on": on, "changed": True})
 
 
 _BAN_RELEASE_SQL = {
