@@ -2,143 +2,393 @@
 <html lang="ja">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>{{ thread.title }}（過去ログ） - talk-ch</title>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <meta name="description" content="{{ thread.title }} - talk-ch（トークちゃんねる）の過去ログ">
+    <meta name="robots" content="noindex, follow">
+
+    <link rel="icon" href="{{ url_for('static', path='favicon.webp') }}" type="image/webp">
+    <link rel="apple-touch-icon" href="{{ url_for('static', path='apple-touch-icon.png') }}">
+    <link rel="manifest" href="{{ url_for('static', path='site.webmanifest') }}">
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="preload" as="style"
+          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+          onload="this.onload=null;this.rel='stylesheet'">
+    <noscript>
+        <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    </noscript>
+
+    <script>
+        // スレッド画面と同じ設定（テーマ・文字サイズ・レスの表示方式）を引き継ぐ
+        (function () {
+            try {
+                if (localStorage.getItem('talk_ch_theme') === 'light') {
+                    document.documentElement.setAttribute('data-theme', 'light');
+                }
+            } catch (e) {}
+            try {
+                var fs = parseFloat(localStorage.getItem('talk_ch_font_scale'));
+                if (fs >= 0.7 && fs <= 1.6) document.documentElement.style.setProperty('--fs-scale', fs);
+            } catch (e) {}
+            try {
+                if (localStorage.getItem('talk_ch_thread_style') === 'classic') {
+                    document.documentElement.setAttribute('data-thread-style', 'classic');
+                }
+            } catch (e) {}
+        })();
+    </script>
+
     <style>
         :root {
             --bg-color: #0f172a;
             --panel-bg: #1e293b;
-            --panel-hover: #253352;
             --border-color: #334155;
             --text-main: #f8fafc;
             --text-muted: #94a3b8;
-            --text-faint: #64748b;
             --accent-color: #38bdf8;
-            --accent-soft: rgba(56, 189, 248, 0.13);
+            --accent-hover: #0ea5e9;
+            --danger-color: #f43f5e;
+            --amber: #fbbf24;
+            --amber-soft: rgba(251, 191, 36, 0.14);
         }
+        html[data-theme="light"] {
+            --bg-color: #dfe0dc;
+            --panel-bg: #eeece6;
+            --border-color: #c7c5bd;
+            --text-main: #0f172a;
+            --text-muted: #526077;
+            --accent-color: #0284c7;
+            --accent-hover: #0369a1;
+            --danger-color: #e11d48;
+            --amber: #b45309;
+            --amber-soft: rgba(180, 83, 9, 0.12);
+        }
+
         * { box-sizing: border-box; }
-        body {
-            font-family: 'Inter', "Hiragino Kaku Gothic ProN", sans-serif;
-            background:
-                radial-gradient(680px 320px at 50% -10%, rgba(56, 189, 248, 0.08), transparent 65%),
-                var(--bg-color);
-            color: var(--text-main);
+
+        html, body {
+            height: 100%;
             margin: 0;
-            padding: 28px 16px 60px;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            min-height: 100vh;
+            padding: 0;
+            overflow: hidden;
+            background-color: var(--bg-color);
+            color: var(--text-main);
+            font-family: 'Inter', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', 'Yu Gothic UI', Meiryo, sans-serif;
+            -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
+            -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
+            text-rendering: optimizeLegibility;
         }
-        a { color: var(--accent-color); text-decoration: none; }
+        body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
 
-        .top-nav {
-            width: 100%; max-width: 640px; margin-bottom: 18px; font-size: 13px;
-            display: flex; justify-content: space-between;
+        a { color: var(--accent-color); text-decoration: none; text-underline-offset: 3px; }
+        a:hover { text-decoration: underline; }
+        button { font-family: inherit; }
+        a:focus-visible, button:focus-visible {
+            outline: 2px solid var(--accent-color); outline-offset: 2px;
         }
-        .top-nav a { color: var(--text-muted); display: inline-flex; align-items: center; gap: 5px; transition: color 0.15s ease; }
-        .top-nav a:hover { color: var(--accent-color); }
 
-        .panel {
-            background: var(--panel-bg);
-            border: 1px solid var(--border-color);
-            border-radius: 14px;
-            padding: 18px 20px;
-            width: 100%;
-            max-width: 640px;
-            margin-bottom: 16px;
-            box-shadow: 0 12px 28px -18px rgba(0, 0, 0, 0.55);
-        }
-        .header-panel { padding: 16px 20px; }
-        .archive-badge {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            background: var(--accent-soft);
-            color: var(--accent-color);
-            font-size: 12px;
-            font-weight: 600;
-            padding: 4px 10px;
-            border-radius: 999px;
-            margin-bottom: 10px;
-        }
-        h1 { font-size: 18px; font-weight: 700; margin: 0; line-height: 1.5; letter-spacing: -0.005em; }
-
-        .posts-panel { padding: 4px 20px; }
-        .post-item {
-            border-bottom: 1px solid var(--border-color);
-            padding: 14px 0;
-            scroll-margin-top: 16px;
-        }
-        .post-item:last-child { border-bottom: none; }
-        .post-meta {
-            font-size: 12px;
-            color: var(--text-muted);
-            margin-bottom: 6px;
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            flex-wrap: wrap;
-        }
-        .post-num {
+        /* ============================================================
+           ヘッダー（スレッド画面と同じ：1行目=タイトル / 2行目=操作）
+           ============================================================ */
+        .header-area {
             flex: 0 0 auto;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            min-width: 26px;
-            height: 20px;
-            padding: 0 6px;
-            border-radius: 6px;
-            background: var(--accent-soft);
-            color: var(--accent-color);
-            font-weight: 700;
-            font-size: 12px;
+            position: relative;
+            z-index: 10;
+            background-color: var(--panel-bg);
+            border-bottom: 1px solid var(--border-color);
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+            padding: calc(8px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) 8px max(16px, env(safe-area-inset-left, 0px));
+            --ctl-h: 30px;
         }
-        .post-author { color: var(--text-main); font-weight: 500; }
-        .role-admin { color: #f87171 !important; font-weight: 700; }
+        .header-inner { max-width: 860px; margin: 0 auto; }
+        .header-title-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+        .archive-badge {
+            flex: none;
+            display: inline-flex; align-items: center; gap: 4px;
+            background: var(--amber-soft); color: var(--amber);
+            font-size: 11px; font-weight: 700;
+            padding: 2px 9px; border-radius: 999px;
+            white-space: nowrap;
+        }
+        .archive-badge svg { width: 12px; height: 12px; }
+        .header-title-text {
+            flex: 1; min-width: 0;
+            font-size: 16px; font-weight: 700; color: var(--text-main);
+            overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        }
+        .header-sub-row {
+            display: flex; justify-content: space-between; align-items: center;
+            gap: 8px; margin-top: 5px;
+            font-size: 12px; color: var(--text-muted);
+        }
+        .header-links { display: flex; align-items: center; gap: 14px; min-width: 0; overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
+        .header-links::-webkit-scrollbar { display: none; }
+        .header-count { color: var(--text-muted); }
+        .header-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+
+        .ctl-btn {
+            box-sizing: border-box; height: var(--ctl-h); min-width: var(--ctl-h);
+            border: 1px solid var(--border-color); border-radius: 8px;
+            background: transparent; color: var(--text-main);
+            display: inline-flex; align-items: center; justify-content: center;
+            padding: 0 10px; margin: 0; line-height: 1; font-size: 16px; cursor: pointer;
+            transition: background .15s, border-color .15s;
+        }
+        .ctl-btn:hover { background: rgba(127,127,127,.15); border-color: var(--text-muted); }
+
+        /* ============================================================
+           レス一覧
+           ============================================================ */
+        .posts-container {
+            flex: 1 1 0;
+            min-height: 0;
+            overflow-y: scroll;
+            -webkit-overflow-scrolling: touch;
+            overscroll-behavior: contain;
+            scroll-behavior: smooth;
+            padding: 16px max(16px, env(safe-area-inset-right, 0px)) 24px max(16px, env(safe-area-inset-left, 0px));
+            background-color: var(--bg-color);
+            scrollbar-width: thin; scrollbar-color: var(--border-color) transparent;
+        }
+        .posts-container::-webkit-scrollbar { width: 8px; }
+        .posts-container::-webkit-scrollbar-thumb { background: var(--border-color); border-radius: 4px; }
+        .posts-container::-webkit-scrollbar-track { background: transparent; }
+        .posts-inner { max-width: 860px; margin: 0 auto; }
+
+        .post-item {
+            margin-bottom: 12px;
+            font-size: calc(14px * var(--fs-scale, 1));
+            background: var(--panel-bg);
+            padding: 12px 16px 14px;
+            border-radius: 10px;
+            border: 1px solid var(--border-color);
+            scroll-margin-top: 12px;
+        }
+        .post-meta {
+            color: var(--text-muted);
+            font-size: calc(13px * var(--fs-scale, 1));
+            margin-bottom: 6px;
+            display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap;
+        }
+        .post-num { font-weight: 700; color: var(--accent-color); font-variant-numeric: tabular-nums; }
+
+        .post-avatar {
+            width: 28px; height: 28px; border-radius: 50%; flex: none;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 12px; font-weight: 700; overflow: hidden;
+            background: var(--panel-bg); border: 1px solid var(--border-color); color: var(--text-muted);
+        }
+        .post-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+        .post-name { color: var(--text-main) !important; font-weight: 600; }
+        .role-admin     { color: #f87171 !important; font-weight: 700; }
         .role-sub-admin { color: #60a5fa !important; font-weight: 700; }
         .role-moderator { color: #34d399 !important; font-weight: 700; }
-        .role-pr { color: #4ade80 !important; font-weight: 700; }
-        .role-proposal { color: #fb923c !important; font-weight: 700; }
-        .role-log { color: #38bdf8 !important; font-weight: 700; }
-        .role-patrol { color: #c084fc !important; font-weight: 700; }
-        .post-meta .dot { color: var(--text-faint); }
-        .post-meta .post-id { font-family: 'SFMono-Regular', Consolas, monospace; font-size: 11.5px; color: var(--text-faint); }
+        .role-pr        { color: #4ade80 !important; font-weight: 700; }
+        .role-proposal  { color: #fb923c !important; font-weight: 700; }
+        .role-log       { color: #38bdf8 !important; font-weight: 700; }
+        .role-patrol    { color: #c084fc !important; font-weight: 700; }
+        .role-dev       { color: #facc15 !important; font-weight: 700; }
+        .post-op { color: var(--text-muted); font-size: 11px; opacity: .7; }
+        .post-date { font-size: .92em; }
+        .post-uid { font-size: .92em; }
+
         .post-content {
-            font-size: 14.5px;
-            line-height: 1.75;
+            margin: 4px 0 0;
+            word-break: break-all; overflow-wrap: anywhere;
             white-space: pre-wrap;
-            word-break: break-word;
             color: var(--text-main);
+            line-height: 1.7;
         }
-        .post-image-link { display: inline-block; margin-top: 8px; }
+        .post-anchor { color: var(--danger-color); font-weight: 600; text-decoration: none; }
+        .post-anchor:hover { text-decoration: underline; }
+        html[data-theme="light"] .post-anchor { color: #be123c; }
+
+        .post-image-link { display: inline-block; margin-top: 10px; }
         .post-image {
-            max-width: 100%;
-            max-height: 360px;
-            border-radius: 8px;
-            border: 1px solid var(--border-color);
-            display: block;
+            max-width: 280px; max-height: 280px; display: block;
+            border-radius: 6px; border: 1px solid var(--border-color);
         }
-        .empty { color: var(--text-muted); font-size: 14px; text-align: center; padding: 30px 0; }
+
+        /* 引用(>>番号)で飛んだレスを目立たせる */
+        .post-item.jump-hl {
+            position: relative;
+            box-shadow: 0 0 0 2px var(--accent-color);
+            animation: jump-hl-ring 2.6s ease-out forwards;
+        }
+        .post-item.jump-hl::after {
+            content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+            background: var(--accent-color);
+            animation: jump-hl-fill 2.6s ease-out forwards;
+        }
+        @keyframes jump-hl-fill { 0%, 55% { opacity: .22; } 100% { opacity: 0; } }
+        @keyframes jump-hl-ring {
+            0%, 55% { box-shadow: 0 0 0 2px var(--accent-color); }
+            100%    { box-shadow: 0 0 0 2px transparent; }
+        }
+
+        .empty { color: var(--text-muted); font-size: 14px; text-align: center; padding: 40px 0; }
+
+        /* ---- 「クラシック」表示：枠をなくして細い罫線だけで区切る ---- */
+        html[data-thread-style="classic"] .posts-container { padding-top: 8px; }
+        html[data-thread-style="classic"] .post-item {
+            background: transparent; border: none;
+            border-bottom: 1px solid var(--border-color);
+            border-radius: 0; margin: 0; padding: 10px 4px 12px;
+        }
+        html[data-thread-style="classic"] .post-meta {
+            margin-bottom: 4px; font-size: calc(12px * var(--fs-scale, 1));
+        }
+        html[data-thread-style="classic"] .post-num { min-width: 2.4em; }
+        html[data-thread-style="classic"] .post-avatar { width: 20px; height: 20px; font-size: 10px; }
+        html[data-thread-style="classic"] .post-name,
+        html[data-thread-style="classic"] .post-meta > a,
+        html[data-thread-style="classic"] .post-meta > span[class^="role-"] { font-size: calc(13px * var(--fs-scale, 1)); }
+        html[data-thread-style="classic"] .post-date,
+        html[data-thread-style="classic"] .post-uid { font-size: calc(11px * var(--fs-scale, 1)); opacity: .8; }
+        html[data-thread-style="classic"] .post-content { margin: 3px 0 0 2.2em; line-height: 1.65; letter-spacing: .01em; }
+        html[data-thread-style="classic"] .post-image-link { margin-left: 2.2em; }
+        html[data-thread-style="classic"] .post-image { max-width: min(260px, calc(100vw - 80px)); max-height: 260px; border-radius: 4px; }
+
+        /* ============================================================
+           フッター（書き込み欄の代わりに「書き込み不可」の案内）
+           ============================================================ */
+        .footer-area {
+            flex: 0 0 auto;
+            position: relative; z-index: 10;
+            background-color: var(--panel-bg);
+            border-top: 1px solid var(--border-color);
+            padding: 10px max(16px, env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+        }
+        .footer-inner {
+            max-width: 860px; margin: 0 auto;
+            display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+        }
+        .footer-note {
+            display: flex; align-items: center; gap: 8px;
+            font-size: 12.5px; color: var(--text-muted); line-height: 1.5; min-width: 0;
+        }
+        .footer-note svg { width: 16px; height: 16px; flex: none; color: var(--amber); }
+        .footer-btns { display: flex; gap: 8px; flex: none; }
+        .footer-btn {
+            display: inline-flex; align-items: center; justify-content: center;
+            height: 36px; padding: 0 16px; border-radius: 10px;
+            font-size: 13px; font-weight: 700; text-decoration: none; white-space: nowrap;
+            border: 1px solid var(--border-color); color: var(--text-main); background: transparent;
+            transition: background .15s, border-color .15s, filter .15s;
+        }
+        .footer-btn:hover { background: rgba(127,127,127,.15); border-color: var(--text-muted); text-decoration: none; }
+        .footer-btn.primary {
+            border: none; color: #0f172a;
+            background: linear-gradient(135deg, var(--accent-color), var(--accent-hover));
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+        }
+        html[data-theme="light"] .footer-btn.primary { color: #fff; }
+        .footer-btn.primary:hover { filter: brightness(1.08); background: linear-gradient(135deg, var(--accent-color), var(--accent-hover)); }
+
+        /* ---- 上下ジャンプ ---- */
+        .jump-btns {
+            position: fixed; right: max(14px, env(safe-area-inset-right, 0px)); z-index: 50;
+            bottom: calc(var(--footer-h, 64px) + 14px);
+            display: flex; flex-direction: column; gap: 8px;
+        }
+        .jump-btn {
+            width: 44px; height: 44px; border-radius: 50%; border: none; cursor: pointer;
+            background: var(--accent-color); color: #0f172a;
+            font-size: 18px; font-weight: 700;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.4);
+            display: none; align-items: center; justify-content: center;
+            transition: transform .12s;
+        }
+        html[data-theme="light"] .jump-btn { color: #fff; }
+        .jump-btn:active { transform: scale(.94); }
+        .jump-btn.show { display: flex; }
+
+        /* ---- 「⋯」メニュー（表示設定） ---- */
+        #more-menu {
+            position: fixed; z-index: 260; min-width: 232px; max-width: calc(100vw - 16px); padding: 6px 0;
+            background: var(--panel-bg); color: var(--text-main);
+            border: 1px solid var(--border-color); border-radius: 10px;
+            box-shadow: 0 8px 24px rgba(0,0,0,.35);
+        }
+        #more-menu[hidden] { display: none; }
+        #more-menu .more-settings { padding: 8px 14px 10px; }
+        #more-menu .more-settings-title { font-size: 11px; color: var(--text-muted); margin: 0 0 6px; font-weight: 700; }
+        #more-menu .more-settings-label { font-size: 12px; color: var(--text-muted); margin: 8px 0 4px; }
+        #more-menu .seg { display: flex; border: 1px solid var(--border-color); border-radius: 6px; overflow: hidden; }
+        #more-menu .seg-btn {
+            flex: 1; background: none; border: none; border-radius: 0; padding: 7px 8px; font-size: 12px;
+            color: inherit; cursor: pointer; white-space: nowrap;
+        }
+        #more-menu .seg-btn + .seg-btn { border-left: 1px solid var(--border-color); }
+        #more-menu .seg-btn:hover { background: rgba(127,127,127,.15); }
+        #more-menu .seg-btn.active, #more-menu .seg-btn.active:hover {
+            background: var(--accent-color); color: #0f172a; font-weight: 700;
+        }
+        html[data-theme="light"] #more-menu .seg-btn.active { color: #fff; }
+
+        /* >>番号のホバープレビュー */
+        .anchor-pop {
+            position: fixed; z-index: 300; pointer-events: none;
+            width: max-content; max-width: min(560px, calc(100vw - 16px)); max-height: 42vh; overflow: hidden;
+            background: var(--panel-bg); border: 1px solid var(--border-color); border-radius: 10px;
+            box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+        }
+        .anchor-pop .post-item { margin: 0 !important; border: none !important; background: var(--panel-bg) !important; }
+        .anchor-pop .post-image { max-height: 120px; max-width: 200px; }
+
+        /* ---- スマホ ---- */
+        @media (max-width: 767px) {
+            .header-area { --ctl-h: 34px; padding-left: max(12px, env(safe-area-inset-left, 0px)); padding-right: max(12px, env(safe-area-inset-right, 0px)); }
+            .posts-container { padding: 12px max(12px, env(safe-area-inset-right, 0px)) 20px max(12px, env(safe-area-inset-left, 0px)); }
+            .footer-area { padding-left: max(12px, env(safe-area-inset-left, 0px)); padding-right: max(12px, env(safe-area-inset-right, 0px)); }
+            .footer-inner { flex-direction: column; align-items: stretch; gap: 8px; }
+            .footer-btns { width: 100%; }
+            .footer-btn { flex: 1; height: 42px; }
+            .posts-container img { max-width: 100%; height: auto; }
+            html[data-thread-style="classic"] .post-meta { padding-right: 0; }
+        }
+        @media (pointer: coarse) {
+            .post-num { padding: 6px 8px; margin: -6px -4px; }
+            .post-anchor { padding: 4px 2px; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .posts-container { scroll-behavior: auto !important; }
+            .post-item.jump-hl, .post-item.jump-hl::after { animation-duration: 0.01s; }
+        }
     </style>
 </head>
 <body>
 
-    <div class="top-nav">
-        <a href="/">← talk-chに戻る</a>
-        <a href="{{ url_for('archive_list') }}">過去ログ一覧へ</a>
-    </div>
+    <header class="header-area">
+        <div class="header-inner">
+            <div class="header-title-row">
+                <span class="archive-badge">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1" y="3" width="22" height="5" rx="1"/><path d="M21 8v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8"/><line x1="10" y1="12" x2="14" y2="12"/></svg>
+                    過去ログ
+                </span>
+                <div class="header-title-text" title="{{ thread.title }}">{{ thread.title }}</div>
+            </div>
+            <div class="header-sub-row">
+                <div class="header-links">
+                    <a href="{{ url_for('archive_list') }}">← 過去ログ一覧へ</a>
+                    <a href="/">talk-chに戻る</a>
+                    {% if replies %}<span class="header-count">{{ replies|length }}レス</span>{% endif %}
+                </div>
+                <div class="header-actions">
+                    <button type="button" class="ctl-btn" id="more-btn" aria-haspopup="menu" aria-label="表示設定">⋯</button>
+                </div>
+            </div>
+        </div>
+    </header>
 
-    <div class="panel header-panel">
-        <div class="archive-badge">📦 過去ログ（アーカイブ済み・書き込み不可）</div>
-        <h1>{{ thread.title }}</h1>
-    </div>
-
-    <div class="panel posts-panel">
+    <main class="posts-container" id="postsContainer">
+        <div class="posts-inner">
         {% if replies %}
             {% for r in replies %}
-            {% set role_cls = 'post-author' %}
+            {% set role_cls = 'post-name' %}
             {% if r.role == 'admin' or r.is_admin %}
                 {% set role_cls = 'role-admin' %}
             {% elif r.role == 'sub_admin' %}
@@ -153,28 +403,289 @@
                 {% set role_cls = 'role-log' %}
             {% elif r.role == 'patrol' %}
                 {% set role_cls = 'role-patrol' %}
+            {% elif r.role == 'dev' %}
+                {% set role_cls = 'role-dev' %}
             {% endif %}
-            <div class="post-item" id="p{{ loop.index }}">
+            <article class="post-item" id="post-{{ loop.index }}">
+                <span id="p{{ loop.index }}" aria-hidden="true"></span>
                 <div class="post-meta">
-                    <span class="post-num">{{ loop.index }}</span>
+                    <span class="post-num">#{{ loop.index }}</span>
+
+                    <span class="post-avatar" aria-hidden="true">
+                        {% if r.icon_path %}
+                        <img src="{{ r.icon_path }}" alt="" loading="lazy" decoding="async">
+                        {% else %}
+                        {{ (r.author or '?')[:1] }}
+                        {% endif %}
+                    </span>
+
+                    {% if r.poster_public_id %}
+                    <a href="{{ url_for('profile_view', public_id=r.poster_public_id) }}" target="_blank" rel="noopener" class="{{ role_cls }}" style="text-decoration: none;">{{ r.author }}{% if r.role == 'admin' or r.is_admin %}★{% endif %}</a>
+                    {% else %}
                     <span class="{{ role_cls }}">{{ r.author }}{% if r.role == 'admin' or r.is_admin %}★{% endif %}</span>
-                    <span class="dot">·</span>
-                    <span>{{ r.date }}</span>
-                    <span class="dot">·</span>
-                    <span class="post-id">ID:{{ r.user_id }}</span>
+                    {% endif %}
+                    {% if r.is_op %}<span class="post-op">(スレ主)</span>{% endif %}
+
+                    <span class="post-date">{{ r.date }}</span>
+                    <span class="post-uid">ID:{{ r.user_id }}</span>
                 </div>
                 <div class="post-content">{{ r.content | safe }}</div>
                 {% if r.image_url %}
-                <a class="post-image-link" href="{{ r.image_url }}" target="_blank">
-                    <img src="{{ r.image_url }}" class="post-image" loading="lazy">
+                <a class="post-image-link" href="{{ r.image_url }}" target="_blank" rel="noopener">
+                    <img src="{{ r.image_url }}" class="post-image" alt="" loading="lazy">
                 </a>
                 {% endif %}
-            </div>
+            </article>
             {% endfor %}
         {% else %}
-        <div class="empty">レスがありませんでした</div>
+            <div class="empty">レスがありませんでした</div>
         {% endif %}
+        </div>
+    </main>
+
+    <div class="jump-btns">
+        <button type="button" class="jump-btn" id="jump-top" aria-label="先頭へ" title="先頭へ">↑</button>
+        <button type="button" class="jump-btn" id="jump-bottom" aria-label="最下部へ" title="最下部へ">↓</button>
     </div>
 
+    <footer class="footer-area" id="footerArea">
+        <div class="footer-inner">
+            <div class="footer-note">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                <span>このスレッドはアーカイブ済みのため、書き込みはできません。</span>
+            </div>
+            <div class="footer-btns">
+                <a class="footer-btn" href="{{ url_for('archive_list') }}">過去ログ一覧</a>
+                <a class="footer-btn primary" href="/">talk-chに戻る</a>
+            </div>
+        </div>
+    </footer>
+
+    <div id="more-menu" role="menu" hidden></div>
+
+    <script>
+    (function () {
+        var rootEl = document.documentElement;
+        var container = document.getElementById('postsContainer');
+        var footer = document.getElementById('footerArea');
+
+        // ---- 「↓」ボタンの位置を、フッターの高さに合わせる ----
+        function setFooterH() {
+            if (footer) rootEl.style.setProperty('--footer-h', footer.offsetHeight + 'px');
+        }
+        setFooterH();
+        window.addEventListener('resize', setFooterH);
+        if ('ResizeObserver' in window && footer) new ResizeObserver(setFooterH).observe(footer);
+
+        // ---- 上下ジャンプボタン ----
+        var btnTop = document.getElementById('jump-top');
+        var btnBottom = document.getElementById('jump-bottom');
+        function updateJump() {
+            if (!container) return;
+            var max = container.scrollHeight - container.clientHeight;
+            var y = container.scrollTop;
+            btnTop.classList.toggle('show', max > 400 && y > 300);
+            btnBottom.classList.toggle('show', max > 400 && max - y > 300);
+        }
+        if (container) {
+            container.addEventListener('scroll', updateJump, { passive: true });
+            updateJump();
+            window.addEventListener('load', updateJump);
+        }
+        btnTop.addEventListener('click', function () { container.scrollTo({ top: 0, behavior: 'smooth' }); });
+        btnBottom.addEventListener('click', function () { container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' }); });
+
+        // ---- ジャンプしたレスを目立たせる ----
+        function flashPost(el) {
+            if (!el) return;
+            el.classList.remove('jump-hl');
+            void el.offsetWidth;
+            el.classList.add('jump-hl');
+            clearTimeout(el._jumpHlTimer);
+            el._jumpHlTimer = setTimeout(function () { el.classList.remove('jump-hl'); }, 2600);
+        }
+        window.flashPost = flashPost;
+
+        // 本文中の >>番号 リンク（スレッド画面と同じ関数名）
+        window.scrollToPost = function (num) {
+            var target = document.getElementById('post-' + num);
+            if (!target) return;
+            target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            flashPost(target);
+        };
+
+        // URLの #post-N / #pN で開いたときは、そのレスへ移動
+        function goHash() {
+            var h = location.hash;
+            if (!h || h.length < 2) return;
+            var m = h.match(/^#(?:post-|p)(\d+)$/);
+            var target = m ? document.getElementById('post-' + m[1]) : null;
+            if (!target) { try { target = document.querySelector(h); } catch (e) {} }
+            if (!target) return;
+            var post = target.closest ? (target.closest('.post-item') || target) : target;
+            setTimeout(function () {
+                post.scrollIntoView({ behavior: 'auto', block: 'center' });
+                flashPost(post);
+            }, 100);
+        }
+        goHash();
+        window.addEventListener('hashchange', goHash);
+
+        // ---- >>番号にマウスを乗せると、そのレスをその場で表示 ----
+        var canHover = window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+        var pop = null, showTimer = null;
+        function hidePop() {
+            clearTimeout(showTimer);
+            if (pop) { pop.remove(); pop = null; }
+        }
+        function showPop(a) {
+            var m = (a.textContent || '').match(/(\d+)/);
+            if (!m) return;
+            var src = document.getElementById('post-' + m[1]);
+            if (!src) return;
+            hidePop();
+            var clone = src.cloneNode(true);
+            clone.removeAttribute('id');
+            clone.classList.remove('jump-hl');
+            clone.querySelectorAll('[id]').forEach(function (n) { n.removeAttribute('id'); });
+            pop = document.createElement('div');
+            pop.className = 'anchor-pop';
+            pop.setAttribute('role', 'tooltip');
+            pop.appendChild(clone);
+            document.body.appendChild(pop);
+            var r = a.getBoundingClientRect(), pr = pop.getBoundingClientRect();
+            var left = Math.max(8, Math.min(r.left, window.innerWidth - pr.width - 8));
+            var top = r.bottom + 6;
+            if (top + pr.height > window.innerHeight - 8) top = Math.max(8, r.top - pr.height - 6);
+            pop.style.left = left + 'px';
+            pop.style.top = top + 'px';
+        }
+        document.addEventListener('mouseover', function (e) {
+            if (!canHover || !e.target || !e.target.closest) return;
+            var a = e.target.closest('.post-anchor');
+            if (a) { clearTimeout(showTimer); showTimer = setTimeout(function () { showPop(a); }, 180); }
+        });
+        document.addEventListener('mouseout', function (e) {
+            if (e.target && e.target.closest && e.target.closest('.post-anchor')) hidePop();
+        });
+        document.addEventListener('mousedown', hidePop);
+        document.addEventListener('scroll', hidePop, true);
+        document.addEventListener('keydown', function (e) { if (e.key === 'Escape') hidePop(); });
+
+        // ---- 「⋯」表示設定メニュー（テーマ・文字の大きさ・レスの表示） ----
+        var menu = document.getElementById('more-menu');
+        var moreBtn = document.getElementById('more-btn');
+        var holdUntil = 0;
+        var FONT_STEPS = [['小', 0.85], ['標準', 1], ['大', 1.15], ['特大', 1.3]];
+
+        function isLight() { return rootEl.getAttribute('data-theme') === 'light'; }
+        function curScale() {
+            var v = parseFloat(rootEl.style.getPropertyValue('--fs-scale'));
+            return (v >= 0.7 && v <= 1.6) ? v : 1;
+        }
+        function curPostStyle() { return rootEl.getAttribute('data-thread-style') === 'classic' ? 'classic' : 'widget'; }
+
+        // 設定を変えても、読んでいる位置がずれないようにする
+        function keepScroll(change) {
+            if (!container) { change(); return; }
+            var ratio = container.scrollHeight ? container.scrollTop / container.scrollHeight : 0;
+            change();
+            container.style.scrollBehavior = 'auto';
+            container.scrollTop = ratio * container.scrollHeight;
+            container.style.scrollBehavior = '';
+            updateJump();
+        }
+        function setTheme(light) {
+            if (light) rootEl.setAttribute('data-theme', 'light'); else rootEl.removeAttribute('data-theme');
+            try { localStorage.setItem('talk_ch_theme', light ? 'light' : 'dark'); } catch (e) {}
+        }
+        function setScale(v) {
+            keepScroll(function () { rootEl.style.setProperty('--fs-scale', String(v)); });
+            try { localStorage.setItem('talk_ch_font_scale', String(v)); } catch (e) {}
+        }
+        function setPostStyle(v) {
+            keepScroll(function () {
+                if (v === 'classic') rootEl.setAttribute('data-thread-style', 'classic');
+                else rootEl.removeAttribute('data-thread-style');
+            });
+            try { localStorage.setItem('talk_ch_thread_style', v === 'classic' ? 'classic' : 'widget'); } catch (e) {}
+        }
+        function segGroup(label, choices, onPick) {
+            var wrap = document.createElement('div');
+            var lab = document.createElement('div');
+            lab.className = 'more-settings-label'; lab.textContent = label;
+            var seg = document.createElement('div');
+            seg.className = 'seg'; seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', label);
+            choices.forEach(function (c) {
+                var b = document.createElement('button');
+                b.type = 'button'; b.className = 'seg-btn' + (c.on ? ' active' : '');
+                b.textContent = c.text; b.setAttribute('aria-pressed', c.on ? 'true' : 'false');
+                b.addEventListener('click', function () {
+                    holdUntil = Date.now() + 600;
+                    onPick(c.value);
+                    Array.prototype.forEach.call(seg.children, function (x) {
+                        x.classList.toggle('active', x === b);
+                        x.setAttribute('aria-pressed', x === b ? 'true' : 'false');
+                    });
+                });
+                seg.appendChild(b);
+            });
+            wrap.appendChild(lab); wrap.appendChild(seg);
+            return wrap;
+        }
+        function buildMenu() {
+            menu.textContent = '';
+            var box = document.createElement('div');
+            box.className = 'more-settings';
+            var title = document.createElement('div');
+            title.className = 'more-settings-title'; title.textContent = '表示設定';
+            box.appendChild(title);
+            var light = isLight();
+            box.appendChild(segGroup('テーマ', [
+                { text: 'ライト', value: true, on: light },
+                { text: 'ダーク', value: false, on: !light }
+            ], setTheme));
+            var sc = curScale();
+            box.appendChild(segGroup('文字の大きさ', FONT_STEPS.map(function (f) {
+                return { text: f[0], value: f[1], on: Math.abs(f[1] - sc) < 0.001 };
+            }), setScale));
+            var ps = curPostStyle();
+            box.appendChild(segGroup('レスの表示', [
+                { text: 'ウィジェット', value: 'widget', on: ps === 'widget' },
+                { text: 'クラシック', value: 'classic', on: ps === 'classic' }
+            ], setPostStyle));
+            menu.appendChild(box);
+        }
+        function placeMenu() {
+            var r = moreBtn.getBoundingClientRect();
+            var w = menu.offsetWidth, h = menu.offsetHeight;
+            menu.style.left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)) + 'px';
+            var top = r.bottom + 6;
+            if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 6);
+            menu.style.top = top + 'px';
+        }
+        function openMenu() {
+            buildMenu(); menu.hidden = false; placeMenu();
+            moreBtn.setAttribute('aria-expanded', 'true');
+        }
+        function closeMenu() {
+            menu.hidden = true;
+            moreBtn.removeAttribute('aria-expanded');
+        }
+        moreBtn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            if (menu.hidden) openMenu(); else closeMenu();
+        });
+        document.addEventListener('click', function (e) {
+            if (!menu.hidden && !menu.contains(e.target) && e.target !== moreBtn) closeMenu();
+        });
+        document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeMenu(); });
+        window.addEventListener('resize', function () { if (!menu.hidden) placeMenu(); });
+        document.addEventListener('scroll', function () {
+            if (Date.now() < holdUntil) return;
+            if (!menu.hidden) closeMenu();
+        }, true);
+    })();
+    </script>
 </body>
 </html>
