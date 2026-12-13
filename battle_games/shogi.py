@@ -19,8 +19,11 @@ from game_service import (
     _rating_key,
     apply_game_result,
     execute_query,
+    expire_if_idle,
     get_json_silent,
+    is_overdue,
     json_resp,
+    remaining_sec,
     templates,
 )
 from battle_games.last_move import attach_last_move, save_last_move
@@ -299,7 +302,7 @@ async def shogi_state(request: Request, room_code: str):
     rows = await execute_query('SELECT * FROM shogi_rooms WHERE room_code=? LIMIT 1', [room_code.upper()])
     if not rows:
         return json_resp({'error': 'not found'}, 404)
-    r = rows[0]
+    r = await expire_if_idle('shogi', rows[0])
     token = _game_token(request)
     my = 's' if r.get('sente_token') == token else ('g' if r.get('gote_token') == token else None)
 
@@ -327,6 +330,7 @@ async def shogi_state(request: Request, room_code: str):
         'gote_id': (r.get('gote_token') or '')[:4],
         'has_gote': bool(r.get('gote_token')),
         'my_color': my,
+        'remaining_sec': remaining_sec('shogi', r),
     }
     return await attach_last_move(request, 'shogi', r['room_code'], r['board'], out)
 
@@ -337,7 +341,7 @@ async def shogi_move(request: Request, room_code: str):
     rows = await execute_query('SELECT * FROM shogi_rooms WHERE room_code=? LIMIT 1', [code])
     if not rows:
         return json_resp({'success': False, 'error': '部屋が見つかりません'}, 404)
-    r = rows[0]
+    r = await expire_if_idle('shogi', rows[0])
     token = _game_token(request)
     color = 's' if r.get('sente_token') == token else ('g' if r.get('gote_token') == token else None)
     if not color:
@@ -348,6 +352,8 @@ async def shogi_move(request: Request, room_code: str):
         return {'success': False, 'error': '相手のターンです'}
 
     body = await get_json_silent(request)
+    if is_overdue('shogi', r):
+        return {'success': False, 'error': '持ち時間切れです'}
     try:
         fr, fc, tr, tc = [int(body[k]) for k in ('from_row', 'from_col', 'to_row', 'to_col')]
     except Exception:
@@ -420,7 +426,7 @@ async def shogi_move(request: Request, room_code: str):
     await save_last_move('shogi', code, new_board_json, last_move)
     now = datetime.utcnow().isoformat()
     await execute_query(
-        'UPDATE shogi_rooms SET board=?,hands=?,turn=?,updated_at=?,in_check=?,status=?,winner=? WHERE room_code=? AND turn=?',
+        'UPDATE shogi_rooms SET board=?,hands=?,turn=?,updated_at=?,in_check=?,status=?,winner=? WHERE room_code=? AND turn=? AND status=\'playing\'',
         [new_board_json, json.dumps(hands), next_color, now, (next_color if next_in_check else None), new_status, winner, code, color]
     )
     if new_status == 'finished':
@@ -465,7 +471,7 @@ async def shogi_drop(request: Request, room_code: str):
     rows = await execute_query('SELECT * FROM shogi_rooms WHERE room_code=? LIMIT 1', [code])
     if not rows:
         return json_resp({'success': False, 'error': '部屋が見つかりません'}, 404)
-    r = rows[0]
+    r = await expire_if_idle('shogi', rows[0])
     token = _game_token(request)
     color = 's' if r.get('sente_token') == token else ('g' if r.get('gote_token') == token else None)
     if not color:
@@ -476,6 +482,8 @@ async def shogi_drop(request: Request, room_code: str):
         return {'success': False, 'error': '相手のターンです'}
 
     body = await get_json_silent(request)
+    if is_overdue('shogi', r):
+        return {'success': False, 'error': '持ち時間切れです'}
     ptype = str(body.get('piece', '')).upper()
     try:
         tr, tc = int(body['row']), int(body['col'])
@@ -530,7 +538,7 @@ async def shogi_drop(request: Request, room_code: str):
                          {'by': color, 'p': ptype, 'tr': tr, 'tc': tc, 'drop': True})
     now = datetime.utcnow().isoformat()
     await execute_query(
-        'UPDATE shogi_rooms SET board=?,hands=?,turn=?,updated_at=?,in_check=?,status=?,winner=? WHERE room_code=? AND turn=?',
+        'UPDATE shogi_rooms SET board=?,hands=?,turn=?,updated_at=?,in_check=?,status=?,winner=? WHERE room_code=? AND turn=? AND status=\'playing\'',
         [new_board_json, json.dumps(hands), next_color, now, (next_color if next_in_check else None), new_status, winner, code, color]
     )
     if new_status == 'finished':
