@@ -18,8 +18,11 @@ from game_service import (
     _rating_key,
     apply_game_result,
     execute_query,
+    expire_if_idle,
     get_json_silent,
+    is_overdue,
     json_resp,
+    remaining_sec,
     templates,
 )
 from battle_games.last_move import attach_last_move, save_last_move
@@ -142,7 +145,7 @@ async def game_state(request: Request, room_code: str):
     rows = await execute_query('SELECT * FROM othello_rooms WHERE room_code=? LIMIT 1', [room_code.upper()])
     if not rows:
         return json_resp({'error': 'not found'}, 404)
-    r = rows[0]
+    r = await expire_if_idle('othello', rows[0])
     token = _game_token(request)
     my = 'B' if r.get('black_token') == token else ('W' if r.get('white_token') == token else None)
     board = r['board']
@@ -162,6 +165,7 @@ async def game_state(request: Request, room_code: str):
         'white_id': (r.get('white_token') or '')[:4],
         'has_white': bool(r.get('white_token')),
         'my_color': my,
+        'remaining_sec': remaining_sec('othello', r),
         'black_count': black_count,
         'white_count': white_count,
         'valid_moves': valid_moves,
@@ -175,7 +179,7 @@ async def game_move(request: Request, room_code: str):
     rows = await execute_query('SELECT * FROM othello_rooms WHERE room_code=? LIMIT 1', [code])
     if not rows:
         return json_resp({'success': False, 'error': '部屋が見つかりません'}, 404)
-    r = rows[0]
+    r = await expire_if_idle('othello', rows[0])
     token = _game_token(request)
     player = 'B' if r.get('black_token') == token else ('W' if r.get('white_token') == token else None)
     if not player:
@@ -186,6 +190,8 @@ async def game_move(request: Request, room_code: str):
         return {'success': False, 'error': '相手のターンです'}
 
     body = await get_json_silent(request)
+    if is_overdue('othello', r):
+        return {'success': False, 'error': '持ち時間切れです'}
     row = int(body.get('row', -1))
     col = int(body.get('col', -1))
     new_board = _othello_apply(r['board'], player, row, col)
@@ -216,7 +222,7 @@ async def game_move(request: Request, room_code: str):
     await save_last_move('othello', code, new_board, {'by': player, 'r': row, 'c': col})
     now = datetime.utcnow().isoformat()
     await execute_query(
-        'UPDATE othello_rooms SET board=?,turn=?,status=?,winner=?,updated_at=? WHERE room_code=? AND turn=?',
+        'UPDATE othello_rooms SET board=?,turn=?,status=?,winner=?,updated_at=? WHERE room_code=? AND turn=? AND status=\'playing\'',
         [new_board, next_turn, status, winner, now, code, player]
     )
     if status == 'finished':
