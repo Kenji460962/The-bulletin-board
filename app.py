@@ -314,7 +314,7 @@ async def _ensure_ban_schema():
             "CREATE TABLE IF NOT EXISTS shadow_bans ("
             "shadow_key TEXT PRIMARY KEY, reason TEXT, banned_at TEXT, expires_at TEXT)"
         )
-        # 管理ダッシュボード: 開発部からの推薦(BAN・削除・サイレントBAN)と、非表示にしたレスの退避先
+        # 管理ダッシュボード: 治安維持部からの推薦(BAN・削除・サイレントBAN)と、非表示にしたレスの退避先
         await conn.execute(
             "CREATE TABLE IF NOT EXISTS mod_proposals ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT NOT NULL, target_type TEXT NOT NULL, "
@@ -588,6 +588,26 @@ class _SitePresenceMiddleware:
         await self.app(scope, receive, send)
 
 
+class _StaffSyncMiddleware:
+    """ログイン中の人の役職を users.role と合わせ直し、運営メンバーの最終アクセスを記録する。
+    役職はセッションcookieにも入っているため、これが無いと解任しても期限まで権限が残る。
+    SessionMiddleware の内側で動かすこと。"""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope['type'] == 'http':
+            session = scope.get('session')
+            if session and session.get('member_id'):
+                try:
+                    await _sync_staff_session(session)
+                except Exception as e:
+                    print(f"役職の同期エラー: {e}")
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(_StaffSyncMiddleware)
 app.add_middleware(_SitePresenceMiddleware)
 # Secure属性: 本番はHTTPS(Cloudflare経由)なので既定で有効。http://localhost で試すときだけ SESSION_HTTPS_ONLY=0 にする。
 app.add_middleware(
@@ -1247,7 +1267,7 @@ ROLE_BADGES = {
     'proposal':  {'label': '提案収集長',         'cls': 'role-proposal'},
     'log':       {'label': 'まとめ・ログ編纂係', 'cls': 'role-log'},
     'patrol':    {'label': '巡回警備',           'cls': 'role-patrol'},
-    'dev':       {'label': '開発部',             'cls': 'role-dev'},
+    'dev':       {'label': '治安維持部',             'cls': 'role-dev'},
 }
 THREAD_CATEGORY_COLORS = {c[0]: c[2] for c in THREAD_CATEGORIES}
 DEFAULT_THREAD_CATEGORY = 'other'
@@ -2374,7 +2394,7 @@ async def _shadow_add(keys, reason, days=None, expires_at=None, auto=False, casc
 
 
 def _shadow_reason_is_manual(reason) -> bool:
-    """運営が手でかけたBAN(管理者・開発部)の理由か。連鎖分は元の理由で判断する。"""
+    """運営が手でかけたBAN(管理者・治安維持部)の理由か。連鎖分は元の理由で判断する。"""
     r = reason or ''
     if r.startswith('cascade:'):
         r = r[len('cascade:'):]
@@ -2730,6 +2750,44 @@ def _response_sets_cookie(response, name: str) -> bool:
     return False
 
 
+# --- 運営メンバーの役職と在席 -----------------------------------------------
+STAFF_CACHE_TTL = 10.0       # DB画面などで直接 role を変えた場合も、この秒数で反映される
+STAFF_ONLINE_TTL = 120.0
+_staff_cache: dict = {}      # user_id -> users の行
+_staff_cache_at = 0.0
+_staff_seen: dict = {}       # user_id -> 最後にアクセスがあった時刻(time.time)。再起動で消える
+
+
+async def _load_staff(force: bool = False) -> dict:
+    global _staff_cache, _staff_cache_at
+    if not force and _staff_cache and time.monotonic() - _staff_cache_at < STAFF_CACHE_TTL:
+        return _staff_cache
+    rows = await execute_query(
+        "SELECT id, username, public_id, role FROM users "
+        "WHERE role IS NOT NULL AND role != '' AND role != 'user'")
+    # execute_query は失敗しても [] を返す。管理者は必ずいるので、空なら読み込み失敗とみなして前の内容を使う
+    if rows:
+        _staff_cache = {r['id']: r for r in rows}
+        _staff_cache_at = time.monotonic()
+    return _staff_cache
+
+
+async def _sync_staff_session(session) -> None:
+    staff = await _load_staff()
+    if not staff:
+        return
+    row = staff.get(session.get('member_id'))
+    if row:
+        _staff_seen[row['id']] = time.time()
+        if session.get('staff_role') != row['role'] or session.get('staff_id') != row['id']:
+            session['staff_id'] = row['id']
+            session['staff_role'] = row['role']
+            session['staff_name'] = row['username']
+    elif session.get('staff_role'):
+        for k in ('staff_id', 'staff_role', 'staff_name'):
+            session.pop(k, None)
+
+
 def get_staff_role(request: Request):
     return request.session.get('staff_role')
 
@@ -2738,11 +2796,11 @@ def get_staff_role(request: Request):
 BOARD_MANAGER_ROLES = ['admin', 'sub_admin']
 
 # --- 管理ダッシュボード(/admin)の権限 -------------------------------------------
-# 開発部(dev)に与える権限は、この2つの集合だけで決まる。
+# 治安維持部(dev)に与える権限は、この2つの集合だけで決まる。
 #   DASHBOARD_ROLES      … ダッシュボード(通報一覧・アクセス解析)を開ける / 通報の対応状況を変えられる
 #   BOARD_MANAGER_ROLES  … 上に加えて、レス・スレの削除とアカウントBANができる(admin / sub_admin のみ)
 # DBの閲覧・編集(/admin/db)は admin_db.py 側で admin 専用のまま。ここには含めない。
-# 開発部にも削除・BANを許したくなったら、DEV_CAN_MODERATE を True にする。
+# 治安維持部にも削除・BANを許したくなったら、DEV_CAN_MODERATE を True にする。
 DASHBOARD_ROLES = ['admin', 'sub_admin', 'dev']
 DEV_CAN_MODERATE = False
 
@@ -9318,7 +9376,7 @@ async def admin_dashboard(request: Request):
     except Exception as e:
         print(f"非表示状態の取得エラー: {e}")
 
-    # 開発部からの推薦(未判断を先頭に、判断済みは直近だけ)
+    # 治安維持部からの推薦(未判断を先頭に、判断済みは直近だけ)
     try:
         proposals = await execute_query(
             "SELECT * FROM mod_proposals ORDER BY (status = 'pending') DESC, id DESC LIMIT 60") or []
@@ -9336,7 +9394,7 @@ async def admin_dashboard(request: Request):
         await asyncio.gather(*[_describe_proposal(pr) for pr in proposals])
     proposal_pending = sum(1 for pr in proposals if pr.get('status') == 'pending')
 
-    # 開発部がかけた有効なサイレントBAN(管理者のみ。1回の操作でかかった分を1件にまとめる)
+    # 治安維持部がかけた有効なサイレントBAN(管理者のみ。1回の操作でかかった分を1件にまとめる)
     dev_shadows = []
     if can_moderate_from_dashboard(request):
         try:
@@ -9374,7 +9432,7 @@ async def admin_dashboard(request: Request):
             if dev_shadows:
                 await asyncio.gather(*[_fill_shadow(g) for g in dev_shadows])
         except Exception as e:
-            print(f"開発部のサイレントBAN一覧の取得エラー: {e}")
+            print(f"治安維持部のサイレントBAN一覧の取得エラー: {e}")
             dev_shadows = []
 
     # 有効なサイレントBAN全件と、BAN全件の一覧(管理者のみ)
@@ -9514,13 +9572,13 @@ async def api_admin_delete_reply(request: Request, reply_id: int):
 
 # ---------------------------------------------------------------------
 # 管理ダッシュボードの対応(BAN / 削除 / サイレントBAN)の共通処理。
-#   管理者が直接実行する場合と、開発部の推薦を管理者が承認して実行する場合で、同じ関数を使う。
+#   管理者が直接実行する場合と、治安維持部の推薦を管理者が承認して実行する場合で、同じ関数を使う。
 #   どれも「対象の特定」はサーバー側でIDから行い、クライアントが送った値は信用しない。
 #   戻り値は (成功したか, エラーメッセージ, HTTPステータス)。
 # ---------------------------------------------------------------------
 SHADOW_DAYS_CHOICES = (1, 3, 7, 14, 30)
-# 開発部が自分の判断で直接かけられるサイレントBAN: 期間は固定(1日)。選ばせない。
-# かけた内容は管理ダッシュボードの「開発部のサイレントBAN」で管理者が確認・解除できる。
+# 治安維持部が自分の判断で直接かけられるサイレントBAN: 期間は固定(1日)。選ばせない。
+# かけた内容は管理ダッシュボードの「治安維持部のサイレントBAN」で管理者が確認・解除できる。
 # 乱用(まとめて大量にかける)を防ぐため、1人あたり直近24時間の件数にも上限を設ける。
 DEV_SHADOW_DAYS = 1
 DEV_SHADOW_DAILY_LIMIT = 20
@@ -9574,7 +9632,7 @@ async def _mod_ban(target_type: str, target_id: str):
 
 
 async def _mod_delete(target_type: str, target_id: str):
-    """レス・スレッドの削除(開発部の推薦を承認したときに使う)。"""
+    """レス・スレッドの削除(治安維持部の推薦を承認したときに使う)。"""
     try:
         tid = int(target_id)
     except ValueError:
@@ -9700,7 +9758,7 @@ async def api_admin_ban(request: Request):
 async def api_admin_shadow_ban(request: Request):
     """期限つきサイレントBAN。body: {target_type, target_id, days: 1|3|7|14|30}
     ・管理者 … 期間を選べる
-    ・開発部 … 期間は DEV_SHADOW_DAYS(1日)に固定(送られた days は無視)。直近24時間の件数にも上限がある"""
+    ・治安維持部 … 期間は DEV_SHADOW_DAYS(1日)に固定(送られた days は無視)。直近24時間の件数にも上限がある"""
     role = request.session.get('staff_role')
     moderator = can_moderate_from_dashboard(request)
     if not moderator and role != 'dev':
@@ -9738,7 +9796,7 @@ async def api_admin_shadow_ban(request: Request):
 
 @app.post('/api/admin/shadow_release')
 async def api_admin_shadow_release(request: Request):
-    """開発部がかけたサイレントBANを、管理者が解除する(1回の操作でかかった分をまとめて解除)。
+    """治安維持部がかけたサイレントBANを、管理者が解除する(1回の操作でかかった分をまとめて解除)。
     body: {group: 画面に出ている識別子}"""
     if not can_moderate_from_dashboard(request):
         return json_resp({"success": False, "error": "権限がありません。"}, 403)
@@ -9799,6 +9857,121 @@ async def api_admin_server_stats(request: Request):
     return resp
 
 
+# ---------------------------------------------------------------------
+# 運営メンバー(在席の確認 / 任命・解任)
+#   一覧はダッシュボードに入れる役職が見られる。任命・解任は admin のみで、毎回パスワードを確認する。
+#   admin の任命・解任はここではできない(乗っ取られたときに管理者を入れ替えられないように)。
+# ---------------------------------------------------------------------
+STAFF_ROLE_LABELS = {
+    'admin': '管理人', 'sub_admin': '副管理者', 'pr': '公式広報', 'proposal': '提案収集長',
+    'log': 'まとめ・ログ編纂係', 'patrol': '巡回警備', 'dev': '治安維持部',
+}
+STAFF_ASSIGNABLE_ROLES = [k for k in STAFF_ROLE_LABELS if k != 'admin']
+
+
+def _staff_online_ids() -> set:
+    now = time.time()
+    ids = {uid for uid, t in _staff_seen.items() if now - t <= STAFF_ONLINE_TTL}
+    ids.update(dm_manager.connections.keys())      # DM画面を開いたまま
+    for room in manager.presence.values():         # スレを開いたまま
+        for who in room.values():
+            if who and not who.get('guest') and str(who.get('id', '')).startswith('m:'):
+                try:
+                    ids.add(int(str(who['id'])[2:]))
+                except ValueError:
+                    pass
+    return ids
+
+
+@app.get('/api/admin/staff')
+async def api_admin_staff_list(request: Request):
+    if not can_access_dashboard(request):
+        return json_resp({"success": False, "error": "権限がありません。"}, 403)
+    staff = await _load_staff(force=True)
+    online = _staff_online_ids()
+    now = time.time()
+    order = list(STAFF_ROLE_LABELS)
+    members = []
+    for uid, r in staff.items():
+        seen = _staff_seen.get(uid)
+        members.append({
+            'username': r.get('username') or '', 'public_id': r.get('public_id') or '',
+            'role': r['role'], 'role_label': STAFF_ROLE_LABELS.get(r['role'], r['role']),
+            'online': uid in online,
+            'seen_ago': int(now - seen) if seen else None,
+        })
+    members.sort(key=lambda m: (not m['online'],
+                                order.index(m['role']) if m['role'] in order else len(order),
+                                m['username'].lower()))
+    resp = json_resp({"success": True, "members": members})
+    resp.headers['Cache-Control'] = 'no-store'
+    return resp
+
+
+async def _staff_target(value: str):
+    """ユーザー名の完全一致を優先し、無ければ公開IDで探す。"""
+    for col in ('username', 'public_id'):
+        res = await execute_query(f"SELECT id, username, public_id, role FROM users WHERE {col} = ?", [value])
+        if res:
+            return res[0]
+    return None
+
+
+@app.get('/api/admin/staff/lookup')
+async def api_admin_staff_lookup(request: Request):
+    if request.session.get('staff_role') != 'admin':
+        return json_resp({"success": False, "error": "権限がありません。"}, 403)
+    u = await _staff_target((request.query_params.get('q') or '').strip()[:40])
+    if not u:
+        return json_resp({"success": False, "error": "そのユーザー名・IDの会員はいません。"}, 404)
+    role = u.get('role') or 'user'
+    return json_resp({"success": True, "username": u['username'], "public_id": u.get('public_id') or '',
+                      "role": role, "role_label": STAFF_ROLE_LABELS.get(role, '一般会員')})
+
+
+@app.post('/api/admin/staff/role')
+async def api_admin_staff_set_role(request: Request):
+    """body: {public_id, role(解任は 'user'), password(操作する admin 本人のもの)}"""
+    if request.session.get('staff_role') != 'admin':
+        return json_resp({"success": False, "error": "権限がありません。"}, 403)
+    body = await get_json_silent(request) or {}
+    public_id = str(body.get('public_id') or '').strip()
+    role = str(body.get('role') or '').strip()
+    password = str(body.get('password') or '')
+    if not public_id or (role != 'user' and role not in STAFF_ASSIGNABLE_ROLES):
+        return json_resp({"success": False, "error": "指定が不正です。"}, 400)
+
+    # 本人確認。失敗が続いたらログインと同じ仕組みで一時ロックする
+    ip = get_client_ip(request)
+    fail_key = f"staffpw:{request.session.get('staff_id')}"
+    locked = _login_locked(fail_key, ip)
+    if locked:
+        return json_resp({"success": False, "error": f"失敗が続いたため、{locked // 60 + 1}分ほど待ってください。"}, 429)
+    if not await _admin_db_verify_pw(request, password):
+        _login_failed(fail_key, ip)
+        return json_resp({"success": False, "error": "パスワードが違います。"}, 403)
+    _LOGIN_FAILS.pop(_login_keys(fail_key, ip)[0], None)
+
+    res = await execute_query("SELECT id, username, role FROM users WHERE public_id = ?", [public_id])
+    if not res:
+        return json_resp({"success": False, "error": "その会員は見つかりません。"}, 404)
+    target = res[0]
+    before = target.get('role') or 'user'
+    if before == 'admin':
+        return json_resp({"success": False, "error": "管理人の役職は、この画面では変えられません。"}, 400)
+    if before == role:
+        return json_resp({"success": False, "error": "すでにその状態です。"}, 400)
+
+    await execute_query(
+        "UPDATE users SET role = ? WHERE id = ? AND COALESCE(role, '') != 'admin'", [role, target['id']])
+    check = await execute_query("SELECT role FROM users WHERE id = ?", [target['id']])
+    if not check or check[0].get('role') != role:
+        return json_resp({"success": False, "error": "保存に失敗しました。"}, 500)
+    await _load_staff(force=True)
+    print(f"[役職変更] by={_actor(request)} target={target['username']}(id={target['id']}) {before} -> {role}")
+    return json_resp({"success": True, "username": target['username']})
+
+
 @app.get('/api/admin/dm_image_pause')
 async def api_admin_dm_image_pause_get(request: Request):
     """画像アップロードの緊急停止の状態を返す(時刻はUTC)。"""
@@ -9832,7 +10005,7 @@ async def api_admin_dm_image_pause_set(request: Request):
 
 
 # ---------------------------------------------------------------------
-# Cloudflare の Under Attack モード切り替え(管理者・副管理者・開発部)
+# Cloudflare の Under Attack モード切り替え(管理者・副管理者・治安維持部)
 #   .env に CF_API_TOKEN(権限: ゾーン > ゾーン設定 > 編集、対象ゾーンは talk-ch.com のみ)と
 #   CF_ZONE_ID を入れると使える。トークンはサーバーの中だけで使い、ブラウザには返さない。
 #   状態は毎回 Cloudflare に問い合わせる(Cloudflare側の画面で切り替えた場合もそのまま反映される)。
@@ -9985,7 +10158,7 @@ async def api_admin_ban_release(request: Request):
 
 @app.post('/api/admin/hide')
 async def api_admin_hide(request: Request):
-    """レスを非表示にする(完全削除ではなく、管理者があとで復元・完全削除を選べる)。開発部も可。
+    """レスを非表示にする(完全削除ではなく、管理者があとで復元・完全削除を選べる)。治安維持部も可。
     body: {reply_id}"""
     if not can_access_dashboard(request):
         return json_resp({"success": False, "error": "権限がありません。"}, 403)
@@ -10028,13 +10201,13 @@ async def api_admin_restore(request: Request):
 
 # スレ内検索の結果から、選んだレスをまとめて非表示・削除する。
 BULK_REPLY_MAX = 50             # 1回のリクエストで扱う件数
-DEV_BULK_HIDE_DAILY_LIMIT = 150  # 開発部が24時間に非表示にできる件数(まとめて操作の乱用防止)
+DEV_BULK_HIDE_DAILY_LIMIT = 150  # 治安維持部が24時間に非表示にできる件数(まとめて操作の乱用防止)
 
 
 @app.post('/api/admin/replies/bulk')
 async def api_admin_bulk_replies(request: Request):
     """body: {thread_id, action: 'hide'|'delete', reply_ids: [...]}
-    非表示は開発部も可、削除は管理者のみ。スタッフの書き込みを扱えるのも管理者のみ。"""
+    非表示は治安維持部も可、削除は管理者のみ。スタッフの書き込みを扱えるのも管理者のみ。"""
     if not can_access_dashboard(request):
         return json_resp({"success": False, "error": "権限がありません。"}, 403)
     body = await get_json_silent(request) or {}
@@ -10091,7 +10264,7 @@ PROPOSAL_ACTIONS = {'ban': 'BAN', 'delete': '削除', 'shadow': 'サイレント
 
 @app.post('/api/admin/proposals')
 async def api_admin_proposal_create(request: Request):
-    """開発部から管理者への推薦。実行はしない(管理者が承認したときに初めて実行される)。
+    """治安維持部から管理者への推薦。実行はしない(管理者が承認したときに初めて実行される)。
     body: {action: 'ban'|'delete'|'shadow', target_type, target_id, days?, note?, report_id?}"""
     if not can_access_dashboard(request):
         return json_resp({"success": False, "error": "権限がありません。"}, 403)
@@ -10182,7 +10355,7 @@ async def api_admin_proposal_decide(request: Request, proposal_id: int):
 
 @app.post('/api/admin/reports/{report_id}/status')
 async def api_admin_report_status(request: Request, report_id: int):
-    # 通報の対応(対応済み/却下/未対応に戻す)は開発部も可能
+    # 通報の対応(対応済み/却下/未対応に戻す)は治安維持部も可能
     if not can_access_dashboard(request):
         return json_resp({"success": False, "error": "権限がありません。"}, 403)
 
