@@ -2,113 +2,397 @@
 <html lang="ja">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>過去ログ一覧 - talk-ch</title>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <meta name="description" content="talk-ch（トークちゃんねる）の過去ログ一覧。一定期間動きの無かったスレッドがアーカイブされます。">
+    <meta name="robots" content="noindex, follow">
+
+    <link rel="icon" href="{{ url_for('static', path='favicon.webp') }}" type="image/webp">
+    <link rel="apple-touch-icon" href="{{ url_for('static', path='apple-touch-icon.png') }}">
+    <link rel="manifest" href="{{ url_for('static', path='site.webmanifest') }}">
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="preload" as="style"
+          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
+          onload="this.onload=null;this.rel='stylesheet'">
+    <noscript>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+    </noscript>
+
+    <script>
+        // index と同じ設定を引き継ぐ（テーマ・文字サイズ）
+        (function () {
+            try {
+                if (localStorage.getItem('talk_ch_theme') === 'dark') {
+                    document.documentElement.setAttribute('data-theme', 'dark');
+                }
+            } catch (e) {}
+            try {
+                var fs = parseFloat(localStorage.getItem('talk_ch_font_scale'));
+                if (fs >= 0.7 && fs <= 1.6) document.documentElement.style.setProperty('--fs-scale', fs);
+            } catch (e) {}
+        })();
+    </script>
+
     <style>
         :root {
-            --bg-color: #0f172a;
-            --panel-bg: #1e293b;
-            --border-color: #334155;
-            --text-main: #f8fafc;
-            --text-muted: #94a3b8;
-            --accent-color: #38bdf8;
+            --bg: #F6F8FA;
+            --card-bg: #FFFFFF;
+            --card-border: #E5E7EB;
+            --text: #111827;
+            --text-muted: #475569;
+            --text-faint: #64748B;
+            --primary: #2563EB;
+            --primary-hover: #1D4ED8;
+            --primary-soft: #EFF4FE;
+            --amber: #B45309;
+            --amber-soft: #FEF3E2;
+            --radius-lg: 6px;
+            --radius-md: 5px;
+            --radius-sm: 4px;
+            --bg-image: url("{{ url_for('static', path='IMG_0565.png') }}");
+            --nav-hover: rgba(17, 24, 39, 0.06);
+            --text-halo:
+                -1px -1px 1px rgba(255, 255, 255, 0.6),
+                 1px -1px 1px rgba(255, 255, 255, 0.6),
+                -1px  1px 1px rgba(255, 255, 255, 0.6),
+                 1px  1px 1px rgba(255, 255, 255, 0.6);
         }
+        html[data-theme="dark"] {
+            --bg: #0F1115;
+            --card-bg: #16181D;
+            --card-border: #2A2D34;
+            --text: #E5E7EB;
+            --text-muted: #CBD5E1;
+            --text-faint: #94A3B8;
+            --primary: #5B93F5;
+            --primary-hover: #7CA8F8;
+            --primary-soft: rgba(91, 147, 245, 0.12);
+            --amber-soft: rgba(180, 83, 9, 0.15);
+            --bg-image: url("{{ url_for('static', path='IMG_0566.png') }}");
+            --nav-hover: rgba(255, 255, 255, 0.08);
+            --text-halo:
+                -1px -1px 0 rgba(15, 17, 21, 0.95),
+                 1px -1px 0 rgba(15, 17, 21, 0.95),
+                -1px  1px 0 rgba(15, 17, 21, 0.95),
+                 1px  1px 0 rgba(15, 17, 21, 0.95),
+                 0 0 6px rgba(15, 17, 21, 0.9),
+                 0 0 12px rgba(15, 17, 21, 0.7);
+        }
+
         * { box-sizing: border-box; }
+
         body {
-            font-family: 'Inter', sans-serif;
-            background: var(--bg-color);
-            color: var(--text-main);
+            background-color: var(--bg);
+            color: var(--text);
+            font-family: 'Inter', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', 'Yu Gothic UI', Meiryo, sans-serif;
             margin: 0;
-            padding: 16px;
+            min-height: 100vh;
+            font-size: calc(16px * var(--fs-scale, 1));
+            line-height: 1.65;
+            -webkit-font-smoothing: antialiased;
+            -webkit-text-size-adjust: 100%;
+            text-rendering: optimizeLegibility;
+        }
+        body::before {
+            content: "";
+            position: fixed;
+            inset: 0;
+            background-image: var(--bg-image);
+            background-size: cover;
+            background-position: center;
+            background-repeat: no-repeat;
+            z-index: -1;
+        }
+        a { color: inherit; }
+        a:focus-visible, button:focus-visible {
+            outline: 2px solid var(--primary);
+            outline-offset: 2px;
+        }
+
+        /* ---- ページ全体 ---- */
+        .page {
+            max-width: 860px;
+            margin: 0 auto;
+            padding: calc(14px + env(safe-area-inset-top, 0px)) max(20px, env(safe-area-inset-right, 0px)) calc(48px + env(safe-area-inset-bottom, 0px)) max(20px, env(safe-area-inset-left, 0px));
+        }
+
+        /* ---- 上部バー ---- */
+        .topbar {
             display: flex;
-            flex-direction: column;
             align-items: center;
-        }
-        a { color: var(--accent-color); text-decoration: none; }
-        a:hover { text-decoration: underline; }
-        .top-nav { width: 100%; max-width: 640px; margin-bottom: 12px; font-size: 13px; }
-        .panel {
-            background: var(--panel-bg);
-            border: 1px solid var(--border-color);
-            border-radius: 10px;
-            padding: 20px;
-            width: 100%;
-            max-width: 640px;
-            margin-bottom: 16px;
-        }
-        h1 { font-size: 20px; margin: 0 0 4px 0; }
-        .sub { font-size: 13px; color: var(--text-muted); margin-bottom: 16px; }
-        ul { list-style: none; padding: 0; margin: 0; }
-        li {
-            padding: 10px 4px;
-            border-bottom: 1px solid var(--border-color);
-            display: flex;
             justify-content: space-between;
+            gap: 12px;
+            margin-bottom: 18px;
+            text-shadow: var(--text-halo);
+        }
+        .brand {
+            display: inline-flex; align-items: center; gap: 10px;
+            font-size: calc(20px * var(--fs-scale, 1)); font-weight: 800; letter-spacing: -0.01em;
+            text-decoration: none; color: var(--text); line-height: 1.2;
+        }
+        .brand img {
+            width: 32px; height: 32px; display: block;
+            border-radius: 9px; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+        }
+        .brand .accent { color: var(--primary); }
+        .nobreak { white-space: nowrap; }
+
+        .nav-pills { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+        .nav-pill {
+            display: inline-flex; align-items: center; gap: 8px;
+            padding: 7px 14px;
+            border-radius: 999px;
+            background: transparent;
+            color: var(--text-muted);
+            font-size: calc(13.5px * var(--fs-scale, 1));
+            font-weight: 600;
+            text-decoration: none;
+            text-shadow: none;
+            transition: background 0.15s ease, color 0.15s ease;
+        }
+        .nav-pill svg { width: 18px; height: 18px; flex: none; }
+        .nav-pill:hover { background: var(--nav-hover); color: var(--text); }
+        .nav-pill.active { background: var(--primary-soft); color: var(--primary); font-weight: 700; }
+
+        /* ---- ヒーロー ---- */
+        .hero { padding: 10px 0 18px; text-shadow: var(--text-halo); }
+        .hero-title {
+            display: flex; align-items: center; gap: 12px;
+            font-size: calc(30px * var(--fs-scale, 1));
+            font-weight: 800; letter-spacing: -0.01em;
+            margin: 0 0 6px; color: var(--text); line-height: 1.3;
+        }
+        .hero-title .hero-icon {
+            width: 40px; height: 40px; flex: none;
+            display: inline-flex; align-items: center; justify-content: center;
+            border-radius: 11px;
+            background: var(--primary-soft); color: var(--primary);
+            text-shadow: none;
+        }
+        .hero-title .hero-icon svg { width: 22px; height: 22px; }
+        .hero-desc {
+            font-size: calc(14.5px * var(--fs-scale, 1));
+            color: var(--text-muted); line-height: 1.7;
+            max-width: 620px; margin: 0;
+        }
+
+        /* ---- セクション（indexと同じく、枠ではなく区切り線で見せる） ---- */
+        .glass-panel {
+            background: transparent;
+            border: none;
+            border-bottom: 1px solid var(--card-border);
+            border-radius: 0;
+            padding: 16px 0;
+            text-shadow: var(--text-halo);
+        }
+        .panel-title {
+            font-size: calc(16px * var(--fs-scale, 1));
+            font-weight: 700;
+            line-height: 1.6;
+            margin: 0 0 10px;
+            display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        }
+        .panel-count {
+            font-size: calc(12px * var(--fs-scale, 1)); font-weight: 600;
+            color: var(--text-faint);
+        }
+
+        /* ---- 過去ログ一覧 ---- */
+        #archive-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+
+        .thread-card {
+            display: flex;
             align-items: center;
-            gap: 8px;
+            justify-content: space-between;
+            gap: 12px;
+            background: transparent;
+            border: none;
+            border-bottom: 1px solid var(--card-border);
+            border-radius: 0;
+            padding: 10px 2px;
+            transition: background 0.12s ease;
         }
-        li:last-child { border-bottom: none; }
-        .archived-title { font-size: 15px; }
-        .archived-meta { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
-        .empty { color: var(--text-muted); font-size: 14px; padding: 12px 4px; }
-        .pagination { display: flex; justify-content: center; align-items: center; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
-        .pagination a {
-            background: rgba(255,255,255,0.1);
-            padding: 6px 12px;
-            border-radius: 4px;
-            border: 1px solid var(--border-color);
+        #archive-list li:last-child.thread-card { border-bottom: none; }
+        .thread-card:hover { background: var(--bg); }
+        .thread-card-main { min-width: 0; flex: 1 1 auto; }
+
+        .thread-meta-row {
+            display: flex; align-items: center; gap: 6px; margin-bottom: 3px; flex-wrap: wrap;
         }
-        .pagination .page-current {
-            background: var(--accent-color); color: #0f172a; font-weight: 700;
-            padding: 6px 12px; border-radius: 4px; border: 1px solid var(--accent-color);
+        .thread-badge {
+            font-size: calc(11px * var(--fs-scale, 1)); font-weight: 600;
+            padding: 1px 7px; border-radius: var(--radius-sm);
+            background: var(--primary-soft); color: var(--primary);
+            text-shadow: none;
         }
-        .pagination .page-gap { color: var(--text-muted); }
+        .thread-badge.archive { background: var(--amber-soft); color: var(--amber); }
+        .thread-date { font-size: calc(11.5px * var(--fs-scale, 1)); color: var(--text-faint); }
+
+        .thread-link {
+            color: var(--text);
+            font-weight: 700;
+            font-size: calc(15.5px * var(--fs-scale, 1));
+            line-height: 1.6;
+            text-decoration: none;
+            display: block;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .thread-link:hover { color: var(--primary); }
+
+        .thread-card-side {
+            flex: 0 0 auto;
+            display: flex; align-items: center; gap: 10px;
+        }
+        .res-count {
+            color: var(--text-muted);
+            font-size: calc(12.5px * var(--fs-scale, 1));
+            font-weight: 600; white-space: nowrap;
+        }
+        .chev {
+            width: 16px; height: 16px; color: var(--text-faint);
+            transition: transform 0.15s ease, color 0.15s ease;
+        }
+        .thread-card:hover .chev { color: var(--primary); transform: translateX(2px); }
+
+        .empty-state {
+            color: var(--text-muted);
+            font-size: calc(13px * var(--fs-scale, 1));
+            text-align: center; padding: 32px 0;
+        }
+        .empty-state svg { width: 36px; height: 36px; color: var(--text-faint); margin-bottom: 8px; }
+
+        /* ---- ページ切り替え ---- */
+        .pagination-row {
+            margin-top: 16px;
+            display: flex; gap: 8px; align-items: center; justify-content: center; flex-wrap: wrap;
+            text-shadow: none;
+        }
+        .page-link {
+            background: var(--card-bg); color: var(--text);
+            padding: 6px 14px; border-radius: var(--radius-sm);
+            text-decoration: none; border: 1px solid var(--card-border);
+            font-size: calc(12.5px * var(--fs-scale, 1)); font-weight: 600;
+            min-width: 36px; text-align: center;
+            transition: border-color 0.15s ease, color 0.15s ease;
+        }
+        .page-link:hover { border-color: var(--primary); color: var(--primary); }
+        .page-link.page-current { background: var(--primary); color: #fff; border-color: var(--primary); cursor: default; }
+        .page-indicator { color: var(--text-muted); font-size: calc(12.5px * var(--fs-scale, 1)); font-weight: 600; }
+
+        /* ---- スマホ ---- */
+        @media (max-width: 600px) {
+            .page { padding-left: max(14px, env(safe-area-inset-left, 0px)); padding-right: max(14px, env(safe-area-inset-right, 0px)); }
+            .brand { font-size: calc(18px * var(--fs-scale, 1)); }
+            .brand img { width: 28px; height: 28px; }
+            .nav-pill { padding: 6px 12px; }
+            .nav-pill .nav-label-long { display: none; }
+            .hero-title { font-size: calc(24px * var(--fs-scale, 1)); }
+            .hero-title .hero-icon { width: 34px; height: 34px; }
+            .thread-link {
+                white-space: normal; display: -webkit-box;
+                -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+                overflow-wrap: anywhere;
+            }
+            .page-link { padding: 8px 12px; }
+            .chev { display: none; }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            * { transition: none !important; }
+        }
     </style>
 </head>
 <body>
+<div class="page">
 
-    <div class="top-nav">
-        <a href="/">← talk-chに戻る</a>
+    <div class="topbar">
+        <a class="brand" href="/" aria-label="talk-ch トップへ">
+            <img src="{{ url_for('static', path='favicon.webp') }}" alt="">
+            <span class="nobreak">talk<span class="accent">-ch</span></span>
+        </a>
+        <nav class="nav-pills" aria-label="ナビゲーション">
+            <a class="nav-pill" href="/">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9a1 1 0 0 0 1 1h4v-6h3v6h4a1 1 0 0 0 1-1v-9"/></svg>
+                <span>ロビーへ<span class="nav-label-long">戻る</span></span>
+            </a>
+            <a class="nav-pill active" href="{{ url_for('archive_list') }}" aria-current="page">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1" y="3" width="22" height="5" rx="1"/><path d="M21 8v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8"/><line x1="10" y1="12" x2="14" y2="12"/></svg>
+                <span>過去ログ</span>
+            </a>
+        </nav>
     </div>
 
-    <div class="panel">
-        <h1>過去ログ一覧</h1>
-        <div class="sub">一定期間動きの無かったスレッドがここにアーカイブされます</div>
+    <div class="hero">
+        <h1 class="hero-title">
+            <span class="hero-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="3" width="22" height="5" rx="1"/><path d="M21 8v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8"/><line x1="10" y1="12" x2="14" y2="12"/></svg>
+            </span>
+            過去ログ一覧
+        </h1>
+        <p class="hero-desc">一定期間動きの無かったスレッドがここにアーカイブされます。読むことはできますが、書き込みはできません。</p>
+    </div>
+
+    <div class="glass-panel">
+        <h2 class="panel-title">
+            <span>アーカイブされたスレッド</span>
+            <span class="panel-count">ページ {{ current_page }}</span>
+        </h2>
 
         {% if archived_threads %}
-        <ul>
+        <ul id="archive-list">
             {% for t in archived_threads %}
-            <li>
-                <a class="archived-title" href="{{ url_for('archive_view', thread_id=t.thread_id) }}">【{{ t.thread_id }}】 {{ t.title }}</a>
-                <span class="archived-meta">{{ t.reply_count }}レス</span>
+            <li class="thread-card">
+                <div class="thread-card-main">
+                    <div class="thread-meta-row">
+                        <span class="thread-badge archive">過去ログ</span>
+                        <span class="thread-badge">#{{ t.thread_id }}</span>
+                        {% if t.archived_at %}<span class="thread-date">{{ t.archived_at[:10] }}</span>{% endif %}
+                    </div>
+                    <a class="thread-link" href="{{ url_for('archive_view', thread_id=t.thread_id) }}">{{ t.title }}</a>
+                </div>
+                <div class="thread-card-side">
+                    <span class="res-count">{{ t.reply_count }}レス</span>
+                    <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+                </div>
             </li>
             {% endfor %}
         </ul>
         {% else %}
-        <div class="empty">まだアーカイブされたスレッドはありません</div>
-        {% endif %}
-    </div>
-
-    <div class="pagination">
-        {% if current_page > 1 %}
-        <a href="/archive?page={{ current_page - 1 }}">◀ 前のページ</a>
+        <div class="empty-state">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1" y="3" width="22" height="5" rx="1"/><path d="M21 8v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8"/><line x1="10" y1="12" x2="14" y2="12"/></svg>
+            <div>まだアーカイブされたスレッドはありません</div>
+        </div>
         {% endif %}
 
-        {% for p in page_numbers %}
-            {% if p == '…' %}
-            <span class="page-gap">…</span>
-            {% elif p == current_page %}
-            <span class="page-current" aria-current="page">{{ p }}</span>
-            {% else %}
-            <a href="/archive?page={{ p }}">{{ p }}</a>
+        <nav class="pagination-row" aria-label="ページ切り替え">
+            {% if current_page > 1 %}
+            <a href="/archive?page={{ current_page - 1 }}" class="page-link" rel="prev">前のページ</a>
             {% endif %}
-        {% endfor %}
 
-        {% if has_next %}
-        <a href="/archive?page={{ current_page + 1 }}">次のページ ▶</a>
-        {% endif %}
+            {% if page_numbers %}
+                {% for p in page_numbers %}
+                    {% if p == '…' %}
+                    <span class="page-indicator">…</span>
+                    {% elif p == current_page %}
+                    <span class="page-link page-current" aria-current="page">{{ p }}</span>
+                    {% else %}
+                    <a href="/archive?page={{ p }}" class="page-link">{{ p }}</a>
+                    {% endif %}
+                {% endfor %}
+            {% else %}
+                <span class="page-indicator">ページ {{ current_page }}</span>
+            {% endif %}
+
+            {% if has_next %}
+            <a href="/archive?page={{ current_page + 1 }}" class="page-link" rel="next">次のページ</a>
+            {% endif %}
+        </nav>
     </div>
 
+</div>
 </body>
 </html>
