@@ -19,8 +19,11 @@ from game_service import (
     _rating_key,
     apply_game_result,
     execute_query,
+    expire_if_idle,
     get_json_silent,
+    is_overdue,
     json_resp,
+    remaining_sec,
     templates,
 )
 from battle_games.last_move import attach_last_move, save_last_move
@@ -299,7 +302,7 @@ async def chess_state(request: Request, room_code: str):
     rows = await execute_query('SELECT * FROM chess_rooms WHERE room_code=? LIMIT 1', [room_code.upper()])
     if not rows:
         return json_resp({'error': 'not found'}, 404)
-    r = rows[0]
+    r = await expire_if_idle('chess', rows[0])
     token = _game_token(request)
     my = 'w' if r.get('white_token') == token else ('b' if r.get('black_token') == token else None)
 
@@ -328,6 +331,7 @@ async def chess_state(request: Request, room_code: str):
         'black_id': (r.get('black_token') or '')[:4],
         'has_black': bool(r.get('black_token')),
         'my_color': my,
+        'remaining_sec': remaining_sec('chess', r),
     }
     return await attach_last_move(request, 'chess', r['room_code'], r['board'], out)
 
@@ -338,7 +342,7 @@ async def chess_move(request: Request, room_code: str):
     rows = await execute_query('SELECT * FROM chess_rooms WHERE room_code=? LIMIT 1', [code])
     if not rows:
         return json_resp({'success': False, 'error': '部屋が見つかりません'}, 404)
-    r = rows[0]
+    r = await expire_if_idle('chess', rows[0])
     token = _game_token(request)
     color = 'w' if r.get('white_token') == token else ('b' if r.get('black_token') == token else None)
     if not color:
@@ -349,6 +353,8 @@ async def chess_move(request: Request, room_code: str):
         return {'success': False, 'error': '相手のターンです'}
 
     body = await get_json_silent(request)
+    if is_overdue('chess', r):
+        return {'success': False, 'error': '持ち時間切れです'}
     try:
         fr, fc, tr, tc = [int(body[k]) for k in ('from_row', 'from_col', 'to_row', 'to_col')]
     except Exception:
@@ -420,7 +426,7 @@ async def chess_move(request: Request, room_code: str):
     await save_last_move('chess', code, new_board_json, last_move)
     now = datetime.utcnow().isoformat()
     await execute_query(
-        'UPDATE chess_rooms SET board=?,turn=?,updated_at=?,in_check=?,status=?,winner=?,castling=?,en_passant=? WHERE room_code=? AND turn=?',
+        'UPDATE chess_rooms SET board=?,turn=?,updated_at=?,in_check=?,status=?,winner=?,castling=?,en_passant=? WHERE room_code=? AND turn=? AND status=\'playing\'',
         [new_board_json, next_color, now, (next_color if next_in_check else None), new_status, winner, new_castling, new_ep_json, code, color]
     )
     if new_status == 'finished':
