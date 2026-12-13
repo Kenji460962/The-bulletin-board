@@ -270,6 +270,9 @@
     @media (max-width:640px){.report-actions button,.mod-box button,.direct button,.mod-box select,.mod-box input{height:42px}.bulk{top:108px}}
 
     /* ---- サーバー状態 ---- */
+    .st-on { color: var(--ok); font-weight: 700; } .st-off { color: var(--faint); }
+    .st-appoint { margin-top: 28px; }
+    #staff-view td .top-btn { height: 30px; font-size: 12px; white-space: nowrap; }
     .sys-ctl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .sys-updated { font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
     .sel {
@@ -310,6 +313,7 @@
 <!-- アイコン定義（ベジェ曲線のSVGパス） -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
     <defs>
+        <symbol id="i-people" viewBox="0 0 24 24"><path d="M9 4.500c1.900 0 3.400 1.500 3.400 3.500S10.900 11.500 9 11.500 5.600 10 5.600 8 7.100 4.500 9 4.500z"/><path d="M3 19.500c.3-3.500 2.700-5.500 6-5.500s5.700 2 6 5.500"/><path d="M15.500 5c1.600.3 2.700 1.500 2.700 3s-1.100 2.800-2.700 3.100"/><path d="M17.500 14.300c2.100.6 3.300 2.400 3.500 5.200"/></symbol>
         <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5.5 21V4.2"/><path d="M5.5 5c3-1.9 5.2 1.7 8.2 0 2.3-1.3 3.8-.9 4.8-.3v8.6c-1-.6-2.5-1-4.8.3-3 1.7-5.2-1.9-8.2 0"/></symbol>
         <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M3 13.2l2.4-7c.3-.8.9-1.3 1.7-1.3h9.8c.8 0 1.4.5 1.7 1.3l2.4 7v4.3c0 1.1-.9 2-2 2H5c-1.1 0-2-.9-2-2z"/><path d="M3 13.2h5.1c.6 0 1 .4 1.2 1l.2.5c.3.9 1.1 1.5 2 1.5h1c.9 0 1.7-.6 2-1.5l.2-.5c.2-.6.6-1 1.2-1H21"/></symbol>
         <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9.6h2.9l4.3-3.5c.5-.4 1.3-.1 1.3.6v10.6c0 .7-.8 1-1.3.6L6.900 14.400H4c-.6 0-1-.4-1-1v-3.800c0-.6.4-1 1-1z"/><path d="M16.500 9.500c1.100 1.400 1.100 3.600 0 5"/><path d="M19 7c2 2.600 2 7.400 0 10"/><path d="M3.500 3.500c5.800 5.700 11.700 11.600 17 17"/></symbol>
@@ -329,7 +333,7 @@
         <span class="brand-site">talk-ch</span><span class="brand-slash">/</span><span class="brand-title">管理ダッシュボード</span>
         {% if is_admin %}<a class="warn-chip" id="pause-chip" href="#pause-view" hidden>画像アップロード停止中</a>{% endif %}
         {% if can_uam %}<a class="warn-chip" id="uam-chip" href="#uam-view" hidden>Under Attackモード中</a>{% endif %}
-        {% if staff_role == 'dev' %}<span class="role-chip">開発部</span>{% endif %}
+        {% if staff_role == 'dev' %}<span class="role-chip">治安維持部</span>{% endif %}
     </div>
     <div class="top-right"><button type="button" class="top-btn" id="refresh">更新</button>
     <a class="back" href="/"><svg class="ic" aria-hidden="true"><use href="#i-back"/></svg>掲示板に戻る</a></div>
@@ -367,7 +371,7 @@
         </button>
         <button type="button" class="view-tab" data-view="shadow-view">
             <svg class="ic" aria-hidden="true"><use href="#i-mute"/></svg>
-            <span class="tab-label">開発部のサイレントBAN</span>
+            <span class="tab-label">治安維持部のサイレントBAN</span>
             <span class="count">{{ dev_shadows|length }}</span>
         </button>
         <button type="button" class="view-tab" data-view="hidden-view">
@@ -376,6 +380,11 @@
             <span class="count">{{ hidden_list|length }}</span>
         </button>
         {% endif %}
+        <div class="nav-label">運営</div>
+        <button type="button" class="view-tab" data-view="staff-view">
+            <svg class="ic" aria-hidden="true"><use href="#i-people"/></svg>
+            <span class="tab-label">運営メンバー</span>
+        </button>
         <div class="nav-label">サイト</div>
         <button type="button" class="view-tab" data-view="analytics-view">
             <svg class="ic" aria-hidden="true"><use href="#i-chart"/></svg>
@@ -597,7 +606,7 @@
     <div id="proposals-view" class="view-panel">
         <div class="view-head"><h1>推薦</h1></div>
         <div class="role-note">
-            {% if can_moderate %}開発部からのBAN・削除・サイレントBANの推薦です。承認するとその場で実行され、却下すると何も起きません。
+            {% if can_moderate %}治安維持部からのBAN・削除・サイレントBANの推薦です。承認するとその場で実行され、却下すると何も起きません。
             {% else %}あなたが送った推薦の状況です。実行されるのは管理者が承認したときだけです。{% endif %}
         </div>
         {% if proposals %}
@@ -635,7 +644,7 @@
     <!-- ============ サイレントBAN一覧(全件) ============ -->
     <div id="shadow-all-view" class="view-panel">
         <div class="view-head"><h1>サイレントBAN一覧</h1></div>
-        <div class="role-note">現在有効なサイレントBANの全件です(手動・自動・通報・連鎖・開発部を含む)。本人には通知されず、書き込みは保存・配信されません。各行の「解除」で1件ずつ解除できます。理由が cascade: で始まるものは、同じ端末でつながっていた会員への連鎖BANです。</div>
+        <div class="role-note">現在有効なサイレントBANの全件です(手動・自動・通報・連鎖・治安維持部を含む)。本人には通知されず、書き込みは保存・配信されません。各行の「解除」で1件ずつ解除できます。理由が cascade: で始まるものは、同じ端末でつながっていた会員への連鎖BANです。</div>
         {% if shadow_all %}
         <div class="toolbar"><input type="search" class="filter-in" data-filter="#shadow-all-view tbody tr" placeholder="絞り込み(名前・識別子・理由など)" aria-label="絞り込み"></div>
         <div class="list-wrap">
@@ -689,10 +698,10 @@
         {% endif %}
     </div>
 
-    <!-- ============ 開発部のサイレントBAN ============ -->
+    <!-- ============ 治安維持部のサイレントBAN ============ -->
     <div id="shadow-view" class="view-panel">
-        <div class="view-head"><h1>開発部のサイレントBAN</h1></div>
-        <div class="role-note">開発部がかけた、期限内のサイレントBANです。本人には通知されず、書き込みは保存・配信されません。誤りがあればここから解除できます（期限が来れば自動で切れます）。</div>
+        <div class="view-head"><h1>治安維持部のサイレントBAN</h1></div>
+        <div class="role-note">治安維持部がかけた、期限内のサイレントBANです。本人には通知されず、書き込みは保存・配信されません。誤りがあればここから解除できます（期限が来れば自動で切れます）。</div>
         {% if dev_shadows %}
             {% for g in dev_shadows %}
             <div class="report st-hold" data-shadow-card>
@@ -712,7 +721,7 @@
             </div>
             {% endfor %}
         {% else %}
-            <div class="empty-state">開発部がかけた有効なサイレントBANはありません。</div>
+            <div class="empty-state">治安維持部がかけた有効なサイレントBANはありません。</div>
         {% endif %}
     </div>
 
@@ -847,6 +856,42 @@
             <div id="hist-body"></div>
         </div>
         <div id="sys-detail"></div>{% endif %}
+    </div>
+
+    <!-- ============ 運営メンバー ============ -->
+    <div id="staff-view" class="view-panel">
+        <div class="view-head"><h1>運営メンバー</h1><span class="sys-updated" id="st-summary"></span></div>
+        <div class="role-note">直近2分以内にサイトを操作した人か、スレ・DMを開いている人を「オンライン」と表示します。最終アクセスの記録は、サーバーを再起動すると消えます。</div>
+        <div class="list-wrap">
+            <table class="list-table">
+                <thead><tr><th>状態</th><th>名前</th><th>役職</th>{% if is_admin %}<th></th>{% endif %}</tr></thead>
+                <tbody id="st-body"><tr><td colspan="4">読み込み中</td></tr></tbody>
+            </table>
+        </div>
+
+        {% if is_admin %}
+        <div class="panel st-appoint">
+            <h2>役職に就ける・役職を変える</h2>
+            <div class="toolbar">
+                <input type="text" class="filter-in" id="st-q" maxlength="40" placeholder="ユーザー名または公開ID(完全一致)" aria-label="ユーザー名または公開ID" autocomplete="off">
+                <button type="button" class="top-btn" id="st-find">会員を探す</button>
+            </div>
+            <div id="st-found" hidden>
+                <p id="st-found-text"></p>
+                <div class="toolbar">
+                    <select class="sel" id="st-role" aria-label="就ける役職">
+                        <option value="sub_admin">副管理者(削除・BANができる)</option>
+                        <option value="dev">治安維持部(ダッシュボードに入れる)</option>
+                        <option value="pr">公式広報</option>
+                        <option value="proposal">提案収集長</option>
+                        <option value="log">まとめ・ログ編纂係</option>
+                        <option value="patrol">巡回警備</option>
+                    </select>
+                    <button type="button" class="top-btn" id="st-assign">この役職に就ける</button>
+                </div>
+            </div>
+        </div>
+        {% endif %}
     </div>
 
     <!-- ============ アクセス解析 ============ -->
@@ -1046,7 +1091,7 @@
     });
 
     /* ---- 対応メニュー(非表示・削除・BAN・サイレントBAN) ----
-       管理者は直接実行、開発部は「推薦」として送信。権限はサーバー側でも必ず確認している。 */
+       管理者は直接実行、治安維持部は「推薦」として送信。権限はサーバー側でも必ず確認している。 */
     const CAN_MODERATE = {{ 'true' if can_moderate else 'false' }};
     const LABEL = { reply: '投稿者', thread: 'スレ主', user: 'アカウント', dm: 'アカウント' };
     const OK_ICON = '<svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>';
@@ -1287,7 +1332,7 @@
         });
     });
 
-    /* ---- 開発部のサイレントBANの解除(管理者) ---- */
+    /* ---- 治安維持部のサイレントBANの解除(管理者) ---- */
     document.querySelectorAll('button[data-release]').forEach(function(btn) {
         btn.addEventListener('click', async function() {
             if (!(await ask('このサイレントBANを解除します。よろしいですか？'))) return;
@@ -1853,6 +1898,102 @@
         });
         sel.addEventListener('change', function() { try { localStorage.setItem('adm_sys_iv', sel.value); } catch (e) {} schedule(); });
         nowBtn.addEventListener('click', function() { fails = 0; tick(); });
+    })();
+
+    /* ---- 運営メンバー ---- */
+    (function() {
+        var view = document.getElementById('staff-view'); if (!view) return;
+        var body = document.getElementById('st-body'), summary = document.getElementById('st-summary');
+        var IS_ADMIN = {{ 'true' if is_admin else 'false' }};
+        var timer = null;
+        function el(tag, text, cls) { var e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; }
+        function ago(s) {
+            if (s === null) return '';
+            if (s < 3600) return Math.max(1, Math.floor(s / 60)) + '分前';
+            if (s < 86400) return Math.floor(s / 3600) + '時間前';
+            return Math.floor(s / 86400) + '日前';
+        }
+        function message(text) {
+            var tr = el('tr'), td = el('td', text); td.colSpan = 4; tr.appendChild(td); body.replaceChildren(tr);
+        }
+        async function load() {
+            clearTimeout(timer);
+            try {
+                var d = await (await fetch('/api/admin/staff', { cache: 'no-store' })).json();
+                if (!d.success) { message(d.error || '取得できませんでした。'); return; }
+                body.replaceChildren();
+                d.members.forEach(function(m) {
+                    var tr = el('tr');
+                    tr.appendChild(el('td', m.online ? 'オンライン' : ('オフライン' + (m.seen_ago === null ? '' : '(' + ago(m.seen_ago) + ')')), 'nowrap ' + (m.online ? 'st-on' : 'st-off')));
+                    var name = el('td'), a = el('a', m.username); a.href = '/profile/' + encodeURIComponent(m.public_id); a.target = '_blank';
+                    name.appendChild(a); tr.appendChild(name);
+                    tr.appendChild(el('td', m.role_label));
+                    if (IS_ADMIN) {
+                        var td = el('td');
+                        if (m.role !== 'admin') {
+                            var b = el('button', '解任する', 'top-btn'); b.type = 'button';
+                            b.onclick = function() { change(m.public_id, 'user', m.username + ' さんを「' + m.role_label + '」から解任します。'); };
+                            td.appendChild(b);
+                        }
+                        tr.appendChild(td);
+                    }
+                    body.appendChild(tr);
+                });
+                summary.textContent = d.members.filter(function(m) { return m.online; }).length + ' / ' + d.members.length + '人がオンライン';
+            } catch (e) { message('通信に失敗しました。'); }
+            if (view.classList.contains('active') && !document.hidden) timer = setTimeout(load, 20000);
+        }
+        /* 本人確認のパスワード入力欄を持つ確認画面 */
+        function askPassword(msg, danger) {
+            var p = ask(msg + '\n本人確認のため、あなたのパスワードを入力してください。', { input: 'パスワード', danger: danger });
+            var modals = document.querySelectorAll('.modal');
+            var inp = modals[modals.length - 1].querySelector('input');
+            inp.type = 'password'; inp.autocomplete = 'current-password'; inp.removeAttribute('maxlength');
+            inp.addEventListener('keydown', function(e) { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); inp.closest('.modal').querySelector('.modal-row button:last-child').click(); } });
+            inp.focus();
+            return p;
+        }
+        async function change(publicId, role, msg) {
+            var r = await askPassword(msg, role === 'user');
+            if (!r) return;
+            if (!r.note) { notify('パスワードを入力してください。'); return; }
+            try {
+                var d = await postJson('/api/admin/staff/role', { public_id: publicId, role: role, password: r.note });
+                if (!d.success) { notify(d.error || '変更に失敗しました。'); return; }
+                toast(d.username + ' さんの役職を変更しました。');
+                var found = document.getElementById('st-found'); if (found) found.hidden = true;
+                load();
+            } catch (e) { notify('通信に失敗しました。'); }
+        }
+        if (IS_ADMIN) {
+            var q = document.getElementById('st-q'), found = document.getElementById('st-found'), target = null;
+            var find = async function() {
+                found.hidden = true; target = null;
+                if (!q.value.trim()) return;
+                try {
+                    var d = await (await fetch('/api/admin/staff/lookup?q=' + encodeURIComponent(q.value.trim()))).json();
+                    if (!d.success) { notify(d.error || '検索に失敗しました。'); return; }
+                    target = d;
+                    document.getElementById('st-found-text').textContent = d.username + '(ID: ' + d.public_id + ') / 現在: ' + d.role_label;
+                    document.getElementById('st-role').disabled = document.getElementById('st-assign').disabled = (d.role === 'admin');
+                    found.hidden = false;
+                } catch (e) { notify('通信に失敗しました。'); }
+            };
+            document.getElementById('st-find').addEventListener('click', find);
+            q.addEventListener('keydown', function(e) { if (e.key === 'Enter' && !e.isComposing) find(); });
+            q.addEventListener('input', function() { found.hidden = true; target = null; });
+            document.getElementById('st-assign').addEventListener('click', function() {
+                if (!target) return;
+                var s = document.getElementById('st-role');
+                change(target.public_id, s.value, target.username + ' さんを「' + s.options[s.selectedIndex].text + '」に就けます。');
+            });
+        }
+        document.querySelectorAll('.view-tab').forEach(function(b) {
+            b.addEventListener('click', function() { if (b.dataset.view === 'staff-view') load(); else clearTimeout(timer); });
+        });
+        document.addEventListener('visibilitychange', function() {
+            if (document.hidden) clearTimeout(timer); else if (view.classList.contains('active')) load();
+        });
     })();
 
     document.getElementById('refresh').addEventListener('click', function() {
