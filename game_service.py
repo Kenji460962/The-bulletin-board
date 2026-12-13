@@ -218,7 +218,8 @@ async def _finish_room_if_playing(table: str, room_code: str, winner: str) -> bo
 
 
 async def _award_game_resign_result(game: str, room_code: str,
-                                    resigner_member_id, winner_member_id):
+                                    resigner_member_id, winner_member_id,
+                                    timed_out: bool = False):
     """降参による対局終了時のポイント処理。
 
     - 降参した側: 敗北の+5は付けず、代わりに GAME_RESIGN_PENALTY ポイントを引く
@@ -234,7 +235,8 @@ async def _award_game_resign_result(game: str, room_code: str,
             penalty = min(GAME_RESIGN_PENALTY, balance)
             if penalty > 0:
                 await points_service.add_points(
-                    uid, -penalty, reason='game_resign', description=f'{label}で降参(ペナルティ)',
+                    uid, -penalty, reason='game_resign',
+                    description=f'{label}で{"時間切れ" if timed_out else "降参"}(ペナルティ)',
                     source='game', idempotency_key=f'game:{game}:{room_code}:{uid}',
                 )
         except Exception as e:
@@ -248,6 +250,83 @@ async def _award_game_resign_result(game: str, room_code: str,
             )
         except Exception as e:
             print(f"降参勝利ポイント付与エラー({game}, room={room_code}): {e}")
+
+
+# =========================
+# 時間切れ判定(オセロ・チェス・将棋)
+# =========================
+# 手番の人が持ち時間内に指さなければ、その人の負けにする。
+# 常駐タイマーは使わず、部屋の状態取得・着手・観戦一覧の表示のときに判定する。
+
+# 1手あたりの持ち時間(秒)。ここを変えれば調整できる
+TURN_LIMIT_SEC = {'othello': 300, 'chess': 300, 'shogi': 300}
+
+# 締切ぎりぎりに受け付けた手の保存が終わるまで、敗北の確定を少し待つ
+GRACE_SEC = 10
+
+# ゲームごとの (1人目の手番記号, 2人目の手番記号)。テーブル名と列名は room_meta から取る
+TURN_MARKS = {'othello': ('B', 'W'), 'chess': ('w', 'b'), 'shogi': ('s', 'g')}
+
+
+def _elapsed(room):
+    """最後の着手(または対局開始)からの経過秒。"""
+    try:
+        since = datetime.fromisoformat(str(room['updated_at']))
+    except (KeyError, TypeError, ValueError):
+        return 0
+    return (datetime.utcnow() - since.replace(tzinfo=None)).total_seconds()
+
+
+def remaining_sec(game, room):
+    """手番の残り秒数。対局中でなければ None。"""
+    if room.get('status') != 'playing':
+        return None
+    return max(0, int(TURN_LIMIT_SEC[game] - _elapsed(room)))
+
+
+def is_overdue(game, room):
+    """持ち時間を過ぎているか(過ぎた手は受け付けない)。"""
+    return room.get('status') == 'playing' and _elapsed(room) > TURN_LIMIT_SEC[game]
+
+
+async def expire_if_idle(game, room):
+    """時間切れなら手番側の負けで終了させ、最新の部屋データを返す。"""
+    deadline = TURN_LIMIT_SEC[game] + GRACE_SEC
+    if room.get('status') != 'playing' or _elapsed(room) <= deadline:
+        return room
+
+    meta = _GAME_ROOM_META[game]
+    table, a, b = meta['table'], meta['a'], meta['b']
+    a_mark, b_mark = TURN_MARKS[game]
+    code = room['room_code']
+    select = f'SELECT * FROM {table} WHERE room_code=? LIMIT 1'
+
+    # 直前に着手があったかもしれないので読み直す
+    rows = await execute_query(select, [code])
+    if not rows:
+        return room
+    r = rows[0]
+    if r.get('status') != 'playing' or _elapsed(r) <= deadline:
+        return r
+
+    loser_is_a = r['turn'] == a_mark
+    winner = b_mark if loser_is_a else a_mark
+    # 終了への更新に成功した1回だけが、レーティングとポイントを処理する
+    if await _finish_room_if_playing(table, code, winner):
+        result_a = 0 if loser_is_a else 1
+        await apply_game_result(
+            game,
+            _rating_key(r.get(f'{a}_member_id'), r.get(f'{a}_token')), r.get(f'{a}_name') or '名無しさん',
+            _rating_key(r.get(f'{b}_member_id'), r.get(f'{b}_token')), r.get(f'{b}_name') or '名無しさん',
+            result_a,
+        )
+        loser, victor = (a, b) if loser_is_a else (b, a)
+        await _award_game_resign_result(game, code, r.get(f'{loser}_member_id'), r.get(f'{victor}_member_id'),
+                                        timed_out=True)
+        await _game_chat_close(game, code)
+
+    rows = await execute_query(select, [code])
+    return rows[0] if rows else r
 
 
 # =========================
@@ -730,6 +809,13 @@ async def api_games_live(request: Request):
         out = []
         for r in rows or []:
             code = r['room_code']
+            if _elapsed(r) > TURN_LIMIT_SEC[game] + GRACE_SEC:
+                try:
+                    full = await execute_query(f"SELECT * FROM {meta['table']} WHERE room_code = ? LIMIT 1", [code])
+                    if full and (await expire_if_idle(game, full[0])).get('status') != 'playing':
+                        continue
+                except Exception as e:
+                    print(f"時間切れ判定エラー({game}, {code}): {e}")
             pres = game_chat_manager.presence_payload(game_chat_manager.key(game, code))
             out.append({
                 'game': game,
